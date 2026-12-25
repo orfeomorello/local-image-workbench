@@ -56,6 +56,40 @@ def _grant_read(principal_sid: str, path: Path) -> None:
         )
 
 
+def _grant_traverse(principal_sid: str, path: Path) -> None:
+    """Concede RX SOLO sulla cartella stessa (senza ereditarietà su Vault/output/sorgenti)."""
+    if not path.exists():
+        return
+    icacls = shutil.which("icacls.exe") or r"C:\Windows\System32\icacls.exe"
+    if icacls and os.path.isfile(icacls):
+        subprocess.run(
+            [icacls, str(path), "/grant", f"*{principal_sid}:(RX)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
+
+def _is_loopback_exempt(sid_str: str) -> bool:
+    checknet = shutil.which("CheckNetIsolation.exe") or r"C:\Windows\System32\CheckNetIsolation.exe"
+    if not os.path.isfile(checknet):
+        return False
+    try:
+        res = subprocess.run(
+            [checknet, "LoopbackExempt", "-s"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return sid_str.lower() in (res.stdout or "").lower()
+    except Exception:
+        return False
+
+
 def _ensure_appcontainer_sid() -> tuple[int, str]:
     """Crea o recupera il profilo AppContainer di Windows e restituisce (PSID, SID string)."""
     userenv = ctypes.WinDLL("userenv", use_last_error=True)
@@ -106,8 +140,6 @@ def launch_appcontainer(args: list[str], cwd: Path, stdout) -> LaunchResult:
     """Avvia sd-server dentro un AppContainer Windows senza capability 'internetClient'."""
     if platform.system() != "Windows":
         raise RuntimeError("AppContainer disponibile solo su Windows")
-    if not is_admin():
-        raise RuntimeError("Richiede avvio come Amministratore per abilitare AppContainer + loopback locale")
 
     import msvcrt
 
@@ -120,11 +152,18 @@ def launch_appcontainer(args: list[str], cwd: Path, stdout) -> LaunchResult:
     kernel32.LocalFree.argtypes = [ctypes.c_void_p]
 
     sid_val, sid_str = _ensure_appcontainer_sid()
+    admin = is_admin()
+    if not admin:
+        advapi32.FreeSid(ctypes.c_void_p(sid_val))
+        raise RuntimeError("Richiede avvio come Amministratore per abilitare AppContainer + loopback locale")
+
     priv_sid_ptr = ctypes.c_void_p()
     helper_proc = None
 
     try:
-        # Concede accesso solo in lettura (RX) a pesi e runtime; MAI al Vault!
+        # Attraversamento non ereditario su ROOT e runtime/; lettura ricorsiva solo su pesi e runtime/sdcpp.
+        _grant_traverse(sid_str, ROOT)
+        _grant_traverse(sid_str, ROOT / "runtime")
         for ro_dir in (
             MODELS,
             RUNTIME,
@@ -142,22 +181,23 @@ def launch_appcontainer(args: list[str], cwd: Path, stdout) -> LaunchResult:
         if not os.path.isfile(checknet):
             raise RuntimeError("CheckNetIsolation.exe non trovato")
 
-        subprocess.run(
-            [checknet, "LoopbackExempt", "-a", f"-p={sid_str}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-            check=False,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        helper_proc = subprocess.Popen(
-            [checknet, "LoopbackExempt", "-is", f"-p={sid_str}"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        time.sleep(0.3)
+        if admin:
+            subprocess.run(
+                [checknet, "LoopbackExempt", "-a", f"-p={sid_str}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            helper_proc = subprocess.Popen(
+                [checknet, "LoopbackExempt", "-is", f"-p={sid_str}"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            time.sleep(0.3)
 
         if not advapi32.ConvertStringSidToSidW(PRIVATE_NET_CAP_SID, ctypes.byref(priv_sid_ptr)):
             raise OSError(ctypes.get_last_error(), "ConvertStringSidToSidW fallita")
@@ -256,7 +296,7 @@ def launch_appcontainer(args: list[str], cwd: Path, stdout) -> LaunchResult:
             ok = kernel32.CreateProcessW(
                 args[0], cmd, None, None, True,
                 EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
-                None, str(cwd), ctypes.byref(si), ctypes.byref(pi),
+                None, str(RUNTIME), ctypes.byref(si), ctypes.byref(pi),
             )
             if not ok:
                 err = ctypes.get_last_error()
