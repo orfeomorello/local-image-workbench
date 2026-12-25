@@ -48,6 +48,7 @@ namespace {
 std::mutex g_ctx_mutex;
 sd_ctx_t* g_ctx = nullptr;
 bool g_vae_tiling = true;
+bool g_use_tae = false;
 std::atomic<bool> g_cancel{false};
 std::atomic<bool> g_generating{false};
 std::atomic<bool> g_pending_wipe{false};
@@ -281,6 +282,7 @@ Java_com_localimage_workbench_InferenceService_nativeInit(
     g_cancel.store(false);
     g_pending_wipe.store(false);
     g_vae_tiling = vaeTiling == JNI_TRUE;
+    g_use_tae = (useTae == JNI_TRUE);
 
     // Cache della classe per il callback di progresso (chiamato dal thread nativo).
     if (g_service_cls) env->DeleteGlobalRef(g_service_cls);
@@ -535,8 +537,9 @@ Java_com_localimage_workbench_InferenceService_nativeGenerate(
             ok = false; err = "set sample.sigmas: " + last_error();
         }
     }
-    set_b("vae_tiling.enabled", g_vae_tiling);
-    if (ok && g_vae_tiling) {
+    const bool enable_tiling = g_vae_tiling && !g_use_tae && (width > 384 || height > 384);
+    set_b("vae_tiling.enabled", enable_tiling);
+    if (ok && enable_tiling) {
         set_i("vae_tiling.tile_size_w", 256);
         set_i("vae_tiling.tile_size_h", 256);
     }
