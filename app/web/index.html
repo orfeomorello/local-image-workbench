@@ -291,8 +291,10 @@
         <div class="card">
           <h2 data-i18n="privacy.panic_heading">What «Reset session» does</h2>
           <p class="license" data-i18n-html="privacy.panic_desc_html">Clears <strong>only images and previews currently in RAM</strong>, zeroes host buffers, restarts the C++ core (releasing VRAM), and rotates the session token. <strong>Does NOT delete</strong> individual images saved in the Vault or PNGs saved to disk.</p>
-          <label class="check"><input id="panicShredVault" type="checkbox"> <span data-i18n="privacy.panic_include_vault">Also destroy all encrypted Vault keys</span></label>
-          <button id="panicBtn2" class="btn danger" data-i18n="top.panic_btn">Reset session</button>
+          <label class="check" style="margin-top:12px"><input id="panicShredVault" type="checkbox"> <span data-i18n="privacy.panic_include_vault">Also destroy all encrypted Vault keys</span></label>
+          <div class="dl-actions" style="margin-top:14px">
+            <button id="panicBtn2" class="btn danger" data-i18n="top.panic_btn">Reset session</button>
+          </div>
         </div>
         <div class="card">
           <h2 data-i18n="privacy.saved_heading">Files saved outside Vault (unencrypted)</h2>
