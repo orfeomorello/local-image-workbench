@@ -48,9 +48,9 @@ python setup.py --airgap            # modalità offline: verifica solo i file lo
 .\run.bat
 ```
 
-`run.bat` apre automaticamente **http://127.0.0.1:8369/** in una **finestra del browser in incognito / navigazione privata** (solo loopback locale con token di sessione in RAM), invia header rigidi `Cache-Control: no-store` / `Pragma: no-cache` + `Clear-Site-Data` su Azzera sessione / Panic Wipe, disabilita completamento automatico e spellcheck sui prompt e azzera il DOM alla chiusura della scheda (`pagehide`).
+`run.bat` chiude automaticamente eventuali istanze residue di Local Image Workbench, apre **http://127.0.0.1:8369/** in una **finestra del browser in incognito / navigazione privata** (solo loopback locale con token di sessione in RAM), invia header rigidi `Cache-Control: no-store` / `Pragma: no-cache` + `Clear-Site-Data` su Azzera sessione / Panic Wipe, disabilita completamento automatico e spellcheck sui prompt e termina pulito `sd-server` azzerando il DOM alla chiusura della scheda (`pagehide`) o con `Ctrl+C`.
 
-Flag e variabili d'ambiente opzionali: `.\run.bat --no-browser` oppure `QWEN21_NO_BROWSER=1` (disabilita l'apertura automatica), `QWEN21_AIRGAP=1` (blocca ogni download), `QWEN21_PORT`, `QWEN21_SDCPP_PORT`.
+Flag e variabili d'ambiente opzionali: `.\run.bat --no-browser` oppure `QWEN21_NO_BROWSER=1` (disabilita l'apertura automatica), `.\run.bat --no-replace` (non sostituisce un'istanza già attiva), `QWEN21_AIRGAP=1` (blocca ogni download), `QWEN21_PORT`, `QWEN21_SDCPP_PORT`.
 
 ---
 

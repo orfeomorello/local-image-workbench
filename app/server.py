@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import ctypes
 import json
 import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -21,7 +23,10 @@ from urllib.parse import urlparse
 
 import isolation
 import vault
-from config import AIRGAP, HOST_IP, HOST_PORT, MODEL_CATALOG, ROOT, VARIANTS, WEB, load_settings, save_settings
+from config import (
+    AIRGAP, HOST_IP, HOST_PORT, LOGS, MODEL_CATALOG, ROOT, RUNTIME,
+    SDCPP_PORT, VARIANTS, WEB, load_settings, save_settings,
+)
 from hardware_profiler import profile as hardware_profile
 from inference_backend import SdServerBackend
 from model_manager import downloads, ensure_links, missing, pause_download, start_download, cancel_download, status as model_status
@@ -664,12 +669,186 @@ class LocalHTTPServer(ThreadingHTTPServer):
         super().server_bind()
 
 
+def _is_port_listening(port: int) -> bool:
+    try:
+        with socket.create_connection((HOST_IP, port), timeout=0.15):
+            return True
+    except OSError:
+        return False
+
+
+def _terminate_pid(pid: int) -> tuple[bool, str]:
+    """Termina un processo per PID in modo sicuro. Non termina mai il processo corrente."""
+    if pid <= 0 or pid == os.getpid():
+        return False, "invalid"
+    if os.name == "nt":
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.TerminateProcess.restype = wintypes.BOOL
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        PROCESS_TERMINATE = 0x0001
+        SYNCHRONIZE = 0x00100000
+        h = kernel32.OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, False, int(pid))
+        if not h:
+            err = ctypes.get_last_error()
+            if err == 5:
+                return False, "access_denied"
+            if err == 87:
+                return True, "already_gone"
+            return False, f"err_{err}"
+        try:
+            kernel32.TerminateProcess(h, 0)
+            kernel32.WaitForSingleObject(h, 3000)
+            return True, "terminated"
+        finally:
+            kernel32.CloseHandle(h)
+
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return True, "already_gone"
+    except PermissionError:
+        return False, "access_denied"
+    deadline = time.time() + 1.5
+    while time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+            time.sleep(0.1)
+        except ProcessLookupError:
+            return True, "terminated"
+    try:
+        os.kill(pid, signal.SIGKILL)
+        return True, "terminated"
+    except ProcessLookupError:
+        return True, "already_gone"
+    except PermissionError:
+        return False, "access_denied"
+
+
+def _cleanup_previous_instances() -> list[int]:
+    """Chiude eventuali istanze residue di questo workspace (server.py e sd-server.exe)."""
+    pid_file = LOGS / "server.pid"
+    if not pid_file.exists() and not _is_port_listening(HOST_PORT) and not _is_port_listening(SDCPP_PORT):
+        return []
+
+    old_pid: int | None = None
+    if pid_file.is_file():
+        try:
+            val = int(pid_file.read_text(encoding="utf-8").strip())
+            if val > 0 and val != os.getpid():
+                old_pid = val
+        except (OSError, ValueError):
+            pass
+
+    targets: dict[int, str] = {}
+    uninspectable: set[int] = set()
+
+    if os.name == "nt":
+        ps_cmd = (
+            "Get-CimInstance Win32_Process "
+            "-Filter \"Name='sd-server.exe' OR Name='python.exe' OR Name='pythonw.exe'\" "
+            "| Select-Object ProcessId,Name,ExecutablePath,CommandLine | ConvertTo-Json -Compress"
+        )
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_cmd],
+                capture_output=True,
+                text=True,
+                timeout=6,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            raw = (res.stdout or "").strip()
+            if raw:
+                parsed = json.loads(raw)
+                entries = parsed if isinstance(parsed, list) else [parsed]
+                expected_sd = str((RUNTIME / "sd-server.exe").resolve()).lower()
+                root_low = str(ROOT.resolve()).lower()
+                for entry in entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    try:
+                        pid = int(entry.get("ProcessId") or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    if pid <= 0 or pid == os.getpid():
+                        continue
+                    name = str(entry.get("Name") or "").lower()
+                    exe = str(entry.get("ExecutablePath") or "").lower()
+                    cmd = str(entry.get("CommandLine") or "").lower()
+                    if name == "sd-server.exe":
+                        if exe == expected_sd or root_low in cmd:
+                            targets[pid] = name
+                        elif not exe and not cmd:
+                            uninspectable.add(pid)
+                    else:
+                        is_server = "server.py" in cmd and (
+                            root_low in cmd or r"app\server.py" in cmd or "app/server.py" in cmd
+                        )
+                        if is_server or (old_pid is not None and pid == old_pid and (not cmd or "server.py" in cmd)):
+                            targets[pid] = name
+                        elif old_pid is not None and pid == old_pid and not exe and not cmd:
+                            uninspectable.add(pid)
+        except Exception:
+            if old_pid is not None:
+                targets[old_pid] = "python.exe"
+    else:
+        if old_pid is not None:
+            cmdline_path = Path(f"/proc/{old_pid}/cmdline")
+            if cmdline_path.is_file():
+                try:
+                    cmdline = cmdline_path.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="replace")
+                    if "server.py" in cmdline:
+                        targets[old_pid] = "server.py"
+                except OSError:
+                    pass
+            else:
+                targets[old_pid] = "server.py"
+
+    closed: list[str] = []
+    elevated_pids: set[int] = set(uninspectable)
+    for pid, name in sorted(targets.items()):
+        ok, status = _terminate_pid(pid)
+        if status == "terminated":
+            closed.append(f"{name} (PID {pid})")
+        elif status == "access_denied":
+            elevated_pids.add(pid)
+
+    if closed:
+        print(f"[Startup] Chiusi processi precedenti: {', '.join(closed)}", flush=True)
+        deadline = time.time() + 2.5
+        while time.time() < deadline:
+            if not _is_port_listening(HOST_PORT) and not _is_port_listening(SDCPP_PORT):
+                break
+            time.sleep(0.15)
+
+    if pid_file.is_file() and (old_pid is None or old_pid in targets):
+        try:
+            pid_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    return sorted(elevated_pids)
+
+
 def main() -> None:
     args = sys.argv[1:]
     no_browser = "--no-browser" in args or os.environ.get("QWEN21_NO_BROWSER") == "1"
     open_incognito = (
         "--open-incognito" in args or os.environ.get("QWEN21_OPEN_BROWSER", "").lower() in ("1", "incognito")
     ) and not no_browser
+    replace_existing = (
+        "--replace" in args or os.environ.get("QWEN21_REPLACE") == "1"
+    ) and "--no-replace" not in args
+
+    blocked_elevated = _cleanup_previous_instances() if replace_existing else []
 
     url = f"http://{HOST_IP}:{HOST_PORT}/"
     try:
@@ -682,6 +861,15 @@ def main() -> None:
                 already_running = isinstance(data, dict) and "token" in data
         except Exception:
             pass
+        if blocked_elevated or (already_running and replace_existing):
+            pids_txt = f" (PID: {', '.join(map(str, blocked_elevated))})" if blocked_elevated else ""
+            print(
+                f"Un'istanza precedente di Local Image Workbench occupa ancora la porta {HOST_PORT}{pids_txt} "
+                "(probabilmente avviata come Amministratore). Chiudi quella finestra o esegui "
+                "'taskkill /F /IM sd-server.exe /IM python.exe' da Amministratore.",
+                flush=True,
+            )
+            sys.exit(1)
         if already_running:
             print(
                 f"Local Image Workbench e' gia' in esecuzione su {url} "
@@ -698,6 +886,24 @@ def main() -> None:
         )
         sys.exit(1)
 
+    LOGS.mkdir(parents=True, exist_ok=True)
+    pid_file = LOGS / "server.pid"
+    try:
+        pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
+    def _request_shutdown(_signum=None, _frame=None) -> None:
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+
+    for sig_name in ("SIGTERM", "SIGBREAK"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, _request_shutdown)
+            except (OSError, ValueError):
+                pass
+
     try:
         ensure_links()
         vault.restore_timers()
@@ -709,6 +915,10 @@ def main() -> None:
         BACKEND.start()
     except Exception:
         srv.server_close()
+        try:
+            pid_file.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
 
     print(f"Local Image Workbench: {url}  "
@@ -718,15 +928,27 @@ def main() -> None:
         t.daemon = True
         t.start()
     try:
-        srv.serve_forever()
+        srv.serve_forever(poll_interval=0.25)
     except KeyboardInterrupt:
         pass
     finally:
+        print("\n[Shutdown] Arresto in corso (pulizia RAM e chiusura core C++)...", flush=True)
         with STATE_LOCK:
             for job in JOBS.values():
                 _wipe_job(job)
-        srv.server_close()
-        BACKEND.stop()
+        try:
+            srv.server_close()
+        except Exception:
+            pass
+        try:
+            BACKEND.stop()
+        except BaseException:
+            BACKEND.stop()
+        try:
+            if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                pid_file.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

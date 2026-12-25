@@ -369,30 +369,45 @@ class SdServerBackend(InferenceBackend):
 
     def stop(self) -> None:
         with self._lock:
-            if self.proc is not None:
-                try:
-                    if self.proc.poll() is None:
-                        self.proc.terminate()
+            try:
+                if self.proc is not None:
+                    try:
+                        if self.proc.poll() is None:
+                            self.proc.terminate()
+                            try:
+                                self.proc.wait(timeout=2.0)
+                            except BaseException:
+                                try:
+                                    self.proc.kill()
+                                    self.proc.wait(timeout=1.5)
+                                except BaseException:
+                                    pass
+                    except BaseException:
                         try:
-                            self.proc.wait(timeout=8)
-                        except Exception:
                             self.proc.kill()
-                except Exception:
-                    pass
-            self.proc = None
-            _close_job_handle(self._job_handle)
-            self._job_handle = None
-            if self._log_file:
-                self._log_file.close()
-                self._log_file = None
-            if self._key_file:
-                try:
-                    self._key_file.write_bytes(b"\x00" * max(64, len(self._api_key)))
-                except OSError:
-                    pass
-                self._key_file.unlink(missing_ok=True)
-                self._key_file = None
-            self._api_key = ""
+                        except BaseException:
+                            pass
+            finally:
+                self.proc = None
+                _close_job_handle(self._job_handle)
+                self._job_handle = None
+                if self._log_file:
+                    try:
+                        self._log_file.close()
+                    except OSError:
+                        pass
+                    self._log_file = None
+                if self._key_file:
+                    try:
+                        self._key_file.write_bytes(b"\x00" * max(64, len(self._api_key)))
+                    except OSError:
+                        pass
+                    try:
+                        self._key_file.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    self._key_file = None
+                self._api_key = ""
 
     def capabilities(self) -> dict:
         return self._request("GET", "/sdcpp/v1/capabilities")
