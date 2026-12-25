@@ -1,0 +1,201 @@
+package com.localimage.workbench
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HardwareProfilerTest {
+    @Test
+    fun topProfile_for16Gb() {
+        val p = HardwareProfiler.profileFor(16, vulkan = true, hexagon = true, threads = 6)
+        assertEquals(Tier.TOP, p.tier)
+        assertEquals("Top", p.name)
+        assertEquals(384, p.resolution)
+        assertEquals(4, p.steps)
+        assertTrue(p.vaeTiling)
+        assertFalse(p.lowMem)
+        assertTrue(p.vulkan)
+        assertTrue(p.hexagon)
+        assertEquals(6, p.threads)
+        assertEquals(HardwareProfiler.TURBO_DIT, p.ditFile)
+        assertEquals(HardwareProfiler.STANDARD_DIT, p.ditStandardFile)
+        assertEquals(HardwareProfiler.TEXT_ENCODER_Q4, p.textEncoderFile)
+        assertEquals(HardwareProfiler.TEXT_ENCODER_VISION, p.visionEncoderFile)
+        assertEquals("q8_0", p.prefixCacheMode)
+        assertEquals(HardwareProfiler.FULL_VAE, p.vaeFile)
+        assertEquals(HardwareProfiler.TAE, p.taeFile)
+        assertNull(p.warning)
+    }
+
+    @Test
+    fun midProfile_for12GbUsesTilingAndLowMem() {
+        val p = HardwareProfiler.profileFor(12, vulkan = true, hexagon = false, threads = 4)
+        assertEquals(Tier.MID, p.tier)
+        assertEquals("Medio", p.name)
+        assertEquals(320, p.resolution)
+        assertEquals(4, p.steps)
+        assertTrue(p.vaeTiling)
+        assertTrue(p.lowMem)
+        assertEquals(HardwareProfiler.TURBO_DIT, p.ditFile)
+        assertEquals(HardwareProfiler.TEXT_ENCODER_Q4, p.textEncoderFile)
+        assertEquals(HardwareProfiler.TEXT_ENCODER_VISION, p.visionEncoderFile)
+        assertEquals("q4_0", p.prefixCacheMode)
+        assertEquals(HardwareProfiler.TAE, p.taeFile)
+        assertFalse(p.hexagon)
+    }
+
+    @Test
+    fun entryProfile_for8GbUsesStandardDitAndTae() {
+        val p = HardwareProfiler.profileFor(8, vulkan = false, hexagon = false, threads = 2)
+        assertEquals(Tier.ENTRY, p.tier)
+        assertEquals("Entry", p.name)
+        assertEquals(256, p.resolution)
+        assertEquals(4, p.steps)
+        assertTrue(p.vaeTiling)
+        assertTrue(p.lowMem)
+        assertEquals(HardwareProfiler.TURBO_DIT, p.ditFile)
+        assertEquals(HardwareProfiler.TEXT_ENCODER_Q3, p.textEncoderFile)
+        assertEquals(HardwareProfiler.TEXT_ENCODER_VISION, p.visionEncoderFile)
+        assertEquals("off", p.prefixCacheMode)
+        assertEquals(HardwareProfiler.TAE, p.vaeFile)
+        assertNotNull(p.warning)
+    }
+
+    @Test
+    fun unsupportedProfile_below8Gb() {
+        val p = HardwareProfiler.profileFor(6, vulkan = true, hexagon = true, threads = 8)
+        assertEquals(Tier.UNSUPPORTED, p.tier)
+        assertEquals("Non supportato", p.name)
+        assertEquals("", p.ditFile)
+        assertNotNull(p.warning)
+    }
+
+    @Test
+    fun tierBoundaries() {
+        assertEquals(Tier.TOP, HardwareProfiler.profileFor(16, true, false).tier)
+        assertEquals(Tier.MID, HardwareProfiler.profileFor(15, true, false).tier)
+        assertEquals(Tier.MID, HardwareProfiler.profileFor(12, true, false).tier)
+        assertEquals(Tier.ENTRY, HardwareProfiler.profileFor(11, true, false).tier)
+        assertEquals(Tier.ENTRY, HardwareProfiler.profileFor(8, true, false).tier)
+        assertEquals(Tier.UNSUPPORTED, HardwareProfiler.profileFor(7, true, false).tier)
+    }
+
+    @Test
+    fun downgradeChain_topToMidToEntryToEntry256ThenNull() {
+        val top = HardwareProfiler.profileFor(16, true, true, 6)
+
+        val mid = HardwareProfiler.downgrade(top)
+        assertNotNull(mid)
+        assertEquals(Tier.MID, mid!!.tier)
+        assertEquals(320, mid.resolution)
+        assertEquals(4, mid.steps)
+        assertTrue(mid.vaeTiling)
+        assertTrue(mid.lowMem)
+        assertEquals(6, mid.threads)
+        assertEquals(16, mid.ramGb)
+
+        val entry = HardwareProfiler.downgrade(mid)
+        assertNotNull(entry)
+        assertEquals(Tier.ENTRY, entry!!.tier)
+        assertEquals(256, entry.resolution)
+        assertEquals(HardwareProfiler.TAE, entry.vaeFile)
+        assertTrue(entry.lowMem)
+
+        assertNull(HardwareProfiler.downgrade(entry))
+        assertNull(HardwareProfiler.downgrade(HardwareProfiler.profileFor(6, true, false)))
+    }
+
+    @Test
+    fun downgraded_appliesMultipleTimes() {
+        val top = HardwareProfiler.profileFor(16, true, false, 4)
+        val p = HardwareProfiler.downgraded(top, 2)
+        assertEquals(Tier.ENTRY, p.tier)
+        assertEquals(256, p.resolution)
+        val p9 = HardwareProfiler.downgraded(top, 9)
+        assertEquals(256, p9.resolution)
+    }
+
+    @Test
+    fun applyOverrideChain_downgradesAndNeverUpgrades() {
+        val top = HardwareProfiler.profileFor(16, true, false, 4)
+        assertEquals(Tier.MID, HardwareProfiler.applyOverrideChain(top, "Medio").tier)
+        val e256 = HardwareProfiler.applyOverrideChain(top, HardwareProfile.OVERRIDE_ENTRY_256)
+        assertEquals(Tier.ENTRY, e256.tier)
+        assertEquals(256, e256.resolution)
+
+        val entry = HardwareProfiler.profileFor(8, true, false, 4)
+        // Un override "piu' alto" del profilo reale non deve migliorare il profilo.
+        val notUpgraded = HardwareProfiler.applyOverrideChain(entry, "Top")
+        assertEquals(Tier.ENTRY, notUpgraded.tier)
+        val notUpgradedMid = HardwareProfiler.applyOverrideChain(entry, "Medio")
+        assertEquals(Tier.ENTRY, notUpgradedMid.tier)
+        // Override null = profilo rilevato invariato.
+        assertEquals(top, HardwareProfiler.applyOverrideChain(top, null))
+        // Override sconosciuto ignorato.
+        assertEquals(top, HardwareProfiler.applyOverrideChain(top, "Boh"))
+    }
+
+    @Test
+    fun overrideLabelsRoundTrip() {
+        val top = HardwareProfiler.profileFor(16, true, false, 4)
+        assertNull(top.overrideLabel)
+        assertEquals("Medio", HardwareProfiler.downgrade(top)!!.overrideLabel)
+        assertEquals(HardwareProfile.OVERRIDE_ENTRY_256, HardwareProfiler.downgrade(HardwareProfiler.downgrade(top)!!)!!.overrideLabel)
+        val min = HardwareProfiler.profileFor(8, true, false, 4).copy(resolution = 256)
+        assertEquals("Entry256", min.overrideLabel)
+    }
+
+    @Test
+    fun thermalThreadReduction() {
+        val p = HardwareProfiler.profileFor(16, true, false, 6)
+        assertEquals(6, HardwareProfiler.threadsForThermal(p, 0))
+        assertEquals(6, HardwareProfiler.threadsForThermal(p, 2))
+        assertEquals(3, HardwareProfiler.threadsForThermal(p, 3))   // THERMAL_STATUS_SEVERE
+        assertEquals(1, HardwareProfiler.threadsForThermal(p, 4))   // THERMAL_STATUS_CRITICAL
+        assertEquals(1, HardwareProfiler.threadsForThermal(p, 6))
+        val reduced = HardwareProfiler.withThreads(p, 2)
+        assertEquals(2, reduced.threads)
+        // Non puo' aumentare oltre i thread correnti.
+        assertEquals(2, HardwareProfiler.withThreads(reduced, 8).threads)
+        assertEquals(1, HardwareProfiler.withThreads(p, 0).threads)
+    }
+
+    @Test
+    fun backendChain_prefersHexagonThenVulkanThenCpu() {
+        val (c1, n1) = BackendChain.plan(
+            hexagonProbe = "hexagon_ok|HTP0|Qualcomm Hexagon HTP0",
+            vulkanProbe = "vulkan_ok|Adreno 750|8192|6144|fp16=1",
+            threads = 6,
+        )
+        assertEquals(listOf("hexagon", "vulkan", "cpu"), c1.map { it.id })
+        assertTrue(n1.isEmpty())
+
+        val (c2, n2) = BackendChain.plan(
+            hexagonProbe = "hexagon_fallback|Hexagon SDK non incluso nella build",
+            vulkanProbe = "vulkan_ok|Mali-G720|8192|5120|fp16=1",
+            threads = 4,
+        )
+        assertEquals(listOf("vulkan", "cpu"), c2.map { it.id })
+        assertTrue(n2.any { it.contains("NPU:") })
+
+        val (c3, n3) = BackendChain.plan(
+            hexagonProbe = "hexagon_fallback|FastRPC CDSP non disponibile",
+            vulkanProbe = "vulkan_fallback|16-bit storage non supportato",
+            threads = 4,
+        )
+        assertEquals(listOf("cpu"), c3.map { it.id })
+        assertEquals(2, n3.size)
+    }
+
+    @Test
+    fun estimateRemainingSeconds_computesLinearEta() {
+        assertNull(HardwareProfiler.estimateRemainingSeconds(0L, 1L, 4L))
+        assertNull(HardwareProfiler.estimateRemainingSeconds(5000L, 0L, 4L))
+        assertNull(HardwareProfiler.estimateRemainingSeconds(5000L, 4L, 4L))
+        assertEquals(15L, HardwareProfiler.estimateRemainingSeconds(5000L, 1L, 4L))
+        assertEquals(10L, HardwareProfiler.estimateRemainingSeconds(10000L, 2L, 4L))
+    }
+}

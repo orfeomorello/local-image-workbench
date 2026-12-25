@@ -1,0 +1,522 @@
+package com.localimage.workbench
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Binder
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.os.Message
+import android.os.Messenger
+import android.os.PowerManager
+import android.os.SharedMemory
+import android.system.OsConstants
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.nio.ByteBuffer
+
+/**
+ * Esecuzione isolata nel processo :inference.
+ * - Nessun accesso alla rete: all'avvio installa un filtro seccomp che nega socket AF_INET/AF_INET6.
+ * - Foreground Service con barra di avanzamento step-by-step e azione Annulla.
+ * - IPC verso la UI tramite SharedMemory (nessun limite Binder da 1 MB sui risultati).
+ */
+class InferenceService : Service() {
+    companion object {
+        const val ACTION_GENERATE = "com.localimage.workbench.GENERATE"
+        const val ACTION_CANCEL = "com.localimage.workbench.CANCEL"
+        const val ACTION_PANIC_WIPE = "com.localimage.workbench.PANIC_WIPE"
+        const val EXTRA_PROMPT = "prompt"
+        const val EXTRA_NEGATIVE = "negative"
+        const val EXTRA_WIDTH = "width"
+        const val EXTRA_HEIGHT = "height"
+        const val EXTRA_STEPS = "steps"
+        const val EXTRA_SEED = "seed"
+        const val EXTRA_CFG = "cfg"
+        const val EXTRA_VARIANT = "variant"
+        const val EXTRA_DECODER = "decoder"
+        const val EXTRA_REF_SHM = "ref_shm"
+        const val EXTRA_MASK_SHM = "mask_shm"
+        const val EXTRA_INPAINT_STRENGTH = "inpaint_strength"
+        const val EXTRA_REPLY = "reply"
+        const val EXTRA_SHM = "shm"
+
+        const val MSG_PROGRESS = 1
+        const val MSG_DONE = 2
+        const val MSG_ERROR = 3
+
+        const val VARIANT_TURBO = "turbo"
+        const val VARIANT_STANDARD = "standard"
+        const val DECODER_VAE = "vae"
+        const val DECODER_TAE = "tae"
+
+        const val PROGRESS_STAGE = "stage"
+        const val PROGRESS_DETAIL = "detail"
+        const val PROGRESS_COMPLETED = "completed"
+        const val PROGRESS_TOTAL = "total"
+        const val STAGE_BACKEND = "backend"
+
+        private const val CHANNEL = "qwen21_inference"
+        private const val NOTIF_ID = 1
+        private const val WAKE_LOCK_TIMEOUT_MS = 15 * 60 * 1000L
+
+        external fun nativeInit(
+            modelsDir: String,
+            ditFile: String,
+            textEncoderFile: String,
+            visionEncoderFile: String,
+            vaeFile: String,
+            useTae: Boolean,
+            backend: String,
+            lowMem: Boolean,
+            vaeTiling: Boolean,
+            threads: Int,
+            prefixCacheMode: String,
+        ): Boolean
+
+        external fun nativeGenerate(
+            prompt: String,
+            negativePrompt: String,
+            width: Int,
+            height: Int,
+            steps: Int,
+            seed: Long,
+            cfg: Float,
+            refPixels: Array<ByteArray>,
+            refDims: IntArray,
+            maskPixels: ByteArray?,
+            maskW: Int,
+            maskH: Int,
+            strength: Float,
+        ): ByteArray?
+
+        external fun nativeCancel()
+        external fun nativePanicWipe()
+        external fun nativeConfigureAdspPath(nativeLibDir: String)
+        external fun nativeProbeHexagon(): String
+        external fun nativeProbeVulkan(minMemoryMb: Int): String
+        external fun nativeBlockNetwork(): Boolean
+
+        @Volatile
+        private var progressSink: ((String, String, Long, Long) -> Unit)? = null
+
+        @Volatile
+        private var cachedHexagonProbe: String? = null
+
+        @Volatile
+        private var cachedVulkanProbe: String? = null
+
+        @Volatile
+        private var currentBackendBadge: String = ""
+
+        /** Callback dal thread nativo (progressi di caricamento e campionamento). */
+        @JvmStatic
+        fun onNativeProgress(stage: String, detail: String, completed: Long, total: Long) {
+            progressSink?.invoke(stage, detail, completed, total)
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val binder = Binder()
+    private var activeJob: Job? = null
+
+    @Volatile
+    private var reply: Messenger? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.notif_channel_name), NotificationManager.IMPORTANCE_LOW)
+        )
+        startForeground(NOTIF_ID, notification(getString(R.string.notif_ready), 0, 0))
+        System.loadLibrary("qwen21_sd")
+        // FastRPC per eventuale Hexagon NPU (prima del seccomp; non usa socket IP).
+        nativeConfigureAdspPath(applicationInfo.nativeLibraryDir)
+        // Isolamento di rete: da qui in poi il processo :inference non puo' aprire socket IP.
+        nativeBlockNetwork()
+        progressSink = { stage, detail, completed, total -> publishProgress(stage, detail, completed, total) }
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        nativeCancel()
+        nativePanicWipe()
+        activeJob?.cancel()
+        stopSelf()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_CANCEL -> {
+                nativeCancel()
+                publishProgress("cancel", "", 0, 0)
+            }
+            ACTION_PANIC_WIPE -> {
+                nativeCancel()
+                nativePanicWipe()
+                activeJob?.cancel()
+                reply = null
+                stopSelf()
+            }
+            ACTION_GENERATE -> handleGenerate(intent)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun handleGenerate(intent: Intent) {
+        val messenger: Messenger? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_REPLY, Messenger::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_REPLY)
+        }
+        if (activeJob?.isActive == true) {
+            messenger?.send(Message.obtain(null, MSG_ERROR, getString(R.string.status_busy)))
+            return
+        }
+
+        val prompt = intent.getStringExtra(EXTRA_PROMPT).orEmpty()
+        val negative = intent.getStringExtra(EXTRA_NEGATIVE).orEmpty()
+        val variant = intent.getStringExtra(EXTRA_VARIANT) ?: VARIANT_TURBO
+        val decoder = intent.getStringExtra(EXTRA_DECODER) ?: DECODER_VAE
+        val profile = HardwareProfiler.detect(this)
+        val width = intent.getIntExtra(EXTRA_WIDTH, profile.resolution)
+        val height = intent.getIntExtra(EXTRA_HEIGHT, width)
+        val steps = intent.getIntExtra(EXTRA_STEPS, if (variant == VARIANT_STANDARD) 20 else profile.steps)
+        val seed = intent.getLongExtra(EXTRA_SEED, -1L)
+        val cfg = intent.getFloatExtra(EXTRA_CFG, if (variant == VARIANT_STANDARD) 6.0f else 1.0f)
+        val refShms: List<SharedMemory>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(EXTRA_REF_SHM, SharedMemory::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra(EXTRA_REF_SHM)
+        }
+        val maskShm: SharedMemory? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_MASK_SHM, SharedMemory::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_MASK_SHM)
+        }
+        val inpaintStrength = intent.getFloatExtra(EXTRA_INPAINT_STRENGTH, 0.9f)
+        reply = messenger
+
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val thermalStatus = pm.currentThermalStatus
+        val threads = HardwareProfiler.threadsForThermal(profile, thermalStatus)
+        if (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+            publishProgress("thermal", thermalStatus.toString(), 0, 0)
+        }
+
+        val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LocalImageWorkbench:inference")
+        wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS)
+        val notif = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        notif.notify(NOTIF_ID, notification(getString(R.string.notif_generating), 0, 0))
+
+        activeJob = scope.launch {
+            var refPixels: Array<ByteArray> = emptyArray()
+            var refDims: IntArray = IntArray(0)
+            var maskBytes: ByteArray? = null
+            try {
+                if (profile.tier == Tier.UNSUPPORTED) {
+                    sendError(getString(R.string.profile_unsupported_error))
+                    return@launch
+                }
+                // 1) Catena acceleratori: NPU Hexagon HTP0 -> GPU Vulkan -> CPU.
+                val hexProbe = cachedHexagonProbe ?: nativeProbeHexagon().also { cachedHexagonProbe = it }
+                val vkProbe = cachedVulkanProbe ?: run {
+                    val minMb = if (profile.lowMem) 1024 else 2048
+                    nativeProbeVulkan(minMb).also { cachedVulkanProbe = it }
+                }
+                val (candidates, baseNotes) = BackendChain.plan(hexProbe, vkProbe, threads)
+                val notes = baseNotes.toMutableList()
+
+                val ditFile = if (variant == VARIANT_STANDARD) profile.ditStandardFile else profile.ditFile
+                val modelsDir = (getExternalFilesDir("models") ?: java.io.File(filesDir, "models")).absolutePath
+                val teCandidates = listOf(
+                    profile.textEncoderFile,
+                    HardwareProfiler.TEXT_ENCODER_Q3,
+                    HardwareProfiler.TEXT_ENCODER_Q4,
+                    HardwareProfiler.TEXT_ENCODER_W4A8,
+                ).distinct().filter { it.isNotEmpty() }
+                val teFile = teCandidates.firstOrNull { java.io.File(modelsDir, it).isFile }
+                    ?: profile.textEncoderFile
+
+                val hasRefs = !refShms.isNullOrEmpty()
+                val isGgufTe = teFile.endsWith(".gguf", ignoreCase = true)
+                val visionFile = if (hasRefs && isGgufTe) {
+                    if (!java.io.File(modelsDir, profile.visionEncoderFile).isFile) {
+                        sendError(getString(R.string.error_missing_vision_mmproj))
+                        return@launch
+                    }
+                    profile.visionEncoderFile
+                } else {
+                    ""
+                }
+
+                val taePresent = java.io.File(modelsDir, profile.taeFile).isFile
+                val fullVaePresent = java.io.File(modelsDir, HardwareProfiler.FULL_VAE).isFile
+                val preferTae = decoder == DECODER_TAE || profile.vaeFile == profile.taeFile
+                val (vaeFile, useTae) = when {
+                    preferTae && taePresent -> profile.taeFile to true
+                    preferTae && fullVaePresent -> HardwareProfiler.FULL_VAE to false
+                    !preferTae && fullVaePresent -> HardwareProfiler.FULL_VAE to false
+                    !preferTae && taePresent -> profile.taeFile to true
+                    else -> profile.vaeFile to preferTae
+                }
+
+                // 2) Inizializza il contesto provando i backend in ordine (pipeline sequenziale run_once=true).
+                var activeCandidate: BackendCandidate? = null
+                for (candidate in candidates) {
+                    val ok = nativeInit(
+                        modelsDir, ditFile, teFile, visionFile, vaeFile, useTae,
+                        candidate.id, profile.lowMem, profile.vaeTiling, threads, profile.prefixCacheMode,
+                    )
+                    if (ok) {
+                        activeCandidate = candidate
+                        break
+                    }
+                    notes += "${candidate.badge}: init fallito"
+                    if (candidate.id == "hexagon") cachedHexagonProbe = "hexagon_fallback|init fallito"
+                    if (candidate.id == "vulkan") cachedVulkanProbe = "vulkan_fallback|init fallito"
+                }
+                if (activeCandidate == null) {
+                    sendError(getString(R.string.error_load_weights))
+                    return@launch
+                }
+                currentBackendBadge = activeCandidate.badge
+                val fullDetail = if (notes.isEmpty()) {
+                    activeCandidate.detail
+                } else {
+                    "${activeCandidate.detail} (${notes.joinToString("; ")})"
+                }
+                publishProgress(STAGE_BACKEND, "${activeCandidate.badge}|$fullDetail", 0, 0)
+
+                // 3) Immagini di riferimento + eventuale maschera inpainting: solo SharedMemory in RAM.
+                val refs = readRefs(refShms)
+                refPixels = refs.first
+                refDims = refs.second
+                val maskPair = readMask(maskShm)
+                maskBytes = maskPair.first
+                val maskW = maskPair.second
+                val maskH = maskPair.third
+
+                val rgba = nativeGenerate(
+                    prompt, negative, width, height, steps, seed, cfg,
+                    refPixels, refDims, maskBytes, maskW, maskH, inpaintStrength,
+                )
+                if (rgba == null) {
+                    sendError(getString(R.string.status_cancelled))
+                } else {
+                    val shm = SharedMemory.create("qwen21_out", rgba.size)
+                    try {
+                        val buf = shm.mapReadWrite()
+                        try {
+                            buf.put(rgba)
+                        } finally {
+                            SharedMemory.unmap(buf)
+                        }
+                        shm.setProtect(OsConstants.PROT_READ)
+                        rgba.fill(0)
+                        val b = Bundle().apply { putParcelable(EXTRA_SHM, shm) }
+                        reply?.send(Message.obtain(null, MSG_DONE).apply { data = b })
+                    } finally {
+                        shm.close()
+                    }
+                }
+            } catch (e: Exception) {
+                sendError(e.message ?: getString(R.string.error_generic))
+            } finally {
+                for (px in refPixels) px.fill(0)
+                refPixels = emptyArray()
+                refDims.fill(0)
+                maskBytes?.fill(0)
+                maskBytes = null
+                refShms?.forEach { runCatching { it.close() } }
+                maskShm?.let { runCatching { it.close() } }
+                if (wakeLock.isHeld) wakeLock.release()
+                nativePanicWipe()
+                reply = null
+                notif.cancel(NOTIF_ID)
+                stopSelf()
+            }
+        }
+    }
+
+    /** Legge le immagini di riferimento da SharedMemory ([w:BE32,h:BE32] + RGBA) e azzera i buffer. */
+    private fun readRefs(shms: List<SharedMemory>?): Pair<Array<ByteArray>, IntArray> {
+        val pixels = ArrayList<ByteArray>()
+        val dims = ArrayList<Int>()
+        shms?.forEach { shm ->
+            try {
+                val size = shm.size
+                if (size in 9..(64L * 1024 * 1024)) {
+                    val buf = shm.mapReadOnly()
+                    try {
+                        val bytes = ByteArray(size.toInt())
+                        buf.get(bytes)
+                        val bb = ByteBuffer.wrap(bytes)
+                        val w = bb.getInt(0)
+                        val h = bb.getInt(4)
+                        if (w in 1..4096 && h in 1..4096 && 8L + w.toLong() * h.toLong() * 4L == size.toLong()) {
+                            val px = bytes.copyOfRange(8, bytes.size)
+                            bytes.fill(0)
+                            pixels += px
+                            dims += w
+                            dims += h
+                        } else {
+                            bytes.fill(0)
+                        }
+                    } finally {
+                        SharedMemory.unmap(buf)
+                    }
+                }
+            } catch (_: Exception) {
+                // riferimento non valido: ignorato
+            } finally {
+                runCatching { shm.close() }
+            }
+        }
+        return pixels.toTypedArray() to dims.toIntArray()
+    }
+
+    /** Legge la maschera 1-canale da SharedMemory ([w:BE32,h:BE32] + bytes). */
+    private fun readMask(shm: SharedMemory?): Triple<ByteArray?, Int, Int> {
+        if (shm == null) return Triple(null, 0, 0)
+        return try {
+            val size = shm.size
+            if (size in 9..(32L * 1024 * 1024)) {
+                val buf = shm.mapReadOnly()
+                try {
+                    val bytes = ByteArray(size.toInt())
+                    buf.get(bytes)
+                    val bb = ByteBuffer.wrap(bytes)
+                    val w = bb.getInt(0)
+                    val h = bb.getInt(4)
+                    if (w in 1..4096 && h in 1..4096 && 8L + w.toLong() * h.toLong() == size.toLong()) {
+                        val mask = bytes.copyOfRange(8, bytes.size)
+                        bytes.fill(0)
+                        Triple(mask, w, h)
+                    } else {
+                        bytes.fill(0)
+                        Triple(null, 0, 0)
+                    }
+                } finally {
+                    SharedMemory.unmap(buf)
+                }
+            } else {
+                Triple(null, 0, 0)
+            }
+        } catch (_: Exception) {
+            Triple(null, 0, 0)
+        } finally {
+            runCatching { shm.close() }
+        }
+    }
+
+    private fun publishProgress(stage: String, detail: String, completed: Long, total: Long) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val prefix = if (currentBackendBadge.isNotEmpty()) "[$currentBackendBadge] " else ""
+        val text = when (stage) {
+            STAGE_BACKEND -> getString(R.string.notif_backend, detail.substringAfter('|', detail))
+            "sampling" -> prefix + getString(R.string.stage_sampling) + " " + getString(R.string.notif_progress, completed, total)
+            "loading" -> prefix + getString(R.string.stage_loading) + " " + getString(R.string.notif_progress, completed, total)
+            "probe" -> getString(R.string.notif_backend, detail)
+            "thermal" -> getString(R.string.thermal_severe)
+            "cancel" -> getString(R.string.notif_cancelling)
+            else -> prefix + getString(R.string.stage_other)
+        }
+        nm.notify(NOTIF_ID, notification(text, completed.toInt(), total.toInt()))
+        val b = Bundle().apply {
+            putString(PROGRESS_STAGE, stage)
+            putString(PROGRESS_DETAIL, detail)
+            putLong(PROGRESS_COMPLETED, completed)
+            putLong(PROGRESS_TOTAL, total)
+        }
+        runCatching { reply?.send(Message.obtain(null, MSG_PROGRESS).apply { data = b }) }
+    }
+
+    private fun sendError(message: String) {
+        runCatching { reply?.send(Message.obtain(null, MSG_ERROR, message)) }
+    }
+
+    private fun notification(text: String, completed: Int, total: Int): Notification {
+        val cancelIntent = PendingIntent.getService(
+            this, 0,
+            Intent(this, InferenceService::class.java).setAction(ACTION_CANCEL),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val cancelAction = Notification.Action.Builder(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            getString(R.string.action_cancel),
+            cancelIntent,
+        ).build()
+        val builder = Notification.Builder(this, CHANNEL)
+            .setContentTitle(getString(R.string.notif_title))
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_menu_gallery)
+            .setOngoing(true)
+            .addAction(cancelAction)
+        if (total > 0) {
+            builder.setProgress(total, completed.coerceIn(0, total), false)
+            builder.setSubText(getString(R.string.notif_progress, completed, total))
+        }
+        return builder.build()
+    }
+
+    override fun onDestroy() {
+        progressSink = null
+        scope.cancel()
+        super.onDestroy()
+    }
+}
+
+/** Decodifica il buffer SharedMemory: [w:Int32 big-endian, h:Int32 big-endian] + pixel RGBA interleaved. */
+fun decodeSharedMemory(shm: SharedMemory): Bitmap? {
+    val size = shm.size
+    if (size < 8) {
+        shm.close()
+        return null
+    }
+    val buf: ByteBuffer = shm.mapReadOnly()
+    val bytes = ByteArray(size.toInt())
+    return try {
+        buf.get(bytes)
+        decodeRgba(bytes)
+    } finally {
+        bytes.fill(0)
+        SharedMemory.unmap(buf)
+        shm.close()
+    }
+}
+
+/** Decodifica il buffer raw [w:Int32 big-endian, h:Int32 big-endian] + pixel RGBA interleaved. */
+fun decodeRgba(bytes: ByteArray): Bitmap? {
+    if (bytes.size < 8) return null
+    val w = ByteBuffer.wrap(bytes, 0, 4).int
+    val h = ByteBuffer.wrap(bytes, 4, 4).int
+    val needed = 8L + w.toLong() * h.toLong() * 4L
+    if (w <= 0 || h <= 0 || bytes.size.toLong() < needed) return null
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val px = IntArray(w * h)
+    for (i in 0 until w * h) {
+        val r = bytes[8 + 4 * i].toInt() and 0xff
+        val g = bytes[8 + 4 * i + 1].toInt() and 0xff
+        val b = bytes[8 + 4 * i + 2].toInt() and 0xff
+        val a = bytes[8 + 4 * i + 3].toInt() and 0xff
+        px[i] = (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+    bmp.setPixels(px, 0, w, 0, 0, w, h)
+    return bmp
+}

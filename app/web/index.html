@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="app.title">Local Image Workbench · Offline</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>Local Image Workbench</h1>
+      <span class="tag" data-i18n="top.tag">OFFLINE · RUNNER FOR QWEN-IMAGE-2.1</span>
+    </div>
+    <div class="top-actions">
+      <span id="profileBadge" class="badge" data-i18n="top.detecting_hw">Detecting hardware…</span>
+      <span id="privacyBadge" class="badge privacy" data-i18n="top.zero_trace">Zero-Trace</span>
+      <select id="langSelect" class="lang-select" data-i18n-aria="top.lang_aria" aria-label="Language"></select>
+      <button id="panicBtn" class="btn danger" data-i18n="top.panic_btn" data-i18n-title="top.panic_title" title="Clears only images in RAM and restarts the engine: does NOT delete the Vault or files saved on disk">Reset session</button>
+    </div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="t2i" data-i18n="tab.t2i">Text-to-Image</button>
+    <button class="tab" data-tab="edit" data-i18n="tab.edit">Image Editor</button>
+    <button class="tab" data-tab="models" data-i18n="tab.models">Models &amp; Downloads</button>
+    <button class="tab" data-tab="privacy" data-i18n="tab.privacy">Vault &amp; Privacy</button>
+  </nav>
+
+  <main>
+    <section id="tab-t2i" class="panel active">
+      <div class="grid">
+        <div class="card controls">
+          <h2 data-i18n="t2i.heading">Generation</h2>
+          <label><span data-i18n="t2i.prompt">Prompt</span>
+            <textarea id="t2iPrompt" rows="5" data-i18n-placeholder="t2i.prompt_ph" placeholder="Describe the image…"></textarea>
+          </label>
+          <label><span data-i18n="t2i.neg_prompt">Negative prompt</span> <span class="hint" data-i18n="t2i.optional">optional</span>
+            <input id="t2iNeg" type="text" data-i18n-placeholder="t2i.neg_ph" placeholder="Elements to avoid">
+          </label>
+          <div class="row">
+            <label><span data-i18n="t2i.model">Model</span>
+              <select id="t2iVariant">
+                <option value="turbo" data-i18n="t2i.variant_turbo">Turbo · 8 steps (recommended)</option>
+                <option value="standard" data-i18n="t2i.variant_standard">Standard · 20 steps</option>
+              </select>
+            </label>
+            <label><span data-i18n="t2i.resolution">Resolution</span>
+              <select id="t2iSize">
+                <option value="384x384">384 × 384 (ultra-fast)</option>
+                <option value="512x512" selected>512 × 512 (fast default)</option>
+                <option value="512x768">512 × 768 (portrait)</option>
+                <option value="768x512">768 × 512 (landscape)</option>
+                <option value="768x768">768 × 768</option>
+                <option value="1024x1024">1024 × 1024</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label><span data-i18n="t2i.seed">Seed</span> <span class="hint" data-i18n="t2i.seed_hint">-1 = random</span>
+              <input id="t2iSeed" type="number" value="-1">
+            </label>
+            <label><span data-i18n="t2i.cfg">CFG</span>
+              <input id="t2iCfg" type="number" step="0.1" min="0" max="20" value="1.0">
+            </label>
+          </div>
+          <div class="checks">
+            <label class="check"><input id="t2iRgba" type="checkbox"> <span data-i18n="t2i.rgba">Transparent RGBA output</span></label>
+            <label class="check"><input id="t2iPreview" type="checkbox" checked> <span data-i18n="t2i.preview">Step-by-step preview</span></label>
+          </div>
+          <button id="t2iRun" class="btn primary" data-i18n="t2i.run">Generate image</button>
+          <div class="vault-save hidden" id="t2iVaultBox">
+            <button id="t2iVault" class="btn" data-i18n="t2i.vault_btn">Encrypted Vault</button>
+            <label class="inline"><span data-i18n="t2i.autodestruct">Auto-destruct (s)</span>
+              <input id="t2iTtl" type="number" min="0" value="0" style="width:70px">
+            </label>
+            <button id="t2iDiskBtn" class="btn" data-i18n="t2i.save_disk_btn">Save to disk</button>
+          </div>
+          <div class="disk-save hidden" id="t2iDiskBox">
+            <label><span data-i18n="t2i.folder">Folder</span>
+              <input id="t2iDiskDir" type="text" placeholder="C:\QwenImage21\output">
+            </label>
+            <label><span data-i18n="t2i.filename">Filename</span>
+              <input id="t2iDiskName" type="text" placeholder="qwen21.png">
+            </label>
+            <button id="t2iDiskSave" class="btn primary" data-i18n="t2i.confirm_disk_save">Confirm PNG save (unencrypted)</button>
+          </div>
+        </div>
+
+        <div class="card output">
+          <div class="out-head">
+            <h2 data-i18n="result.heading">Result</h2>
+            <div class="out-actions">
+              <button id="t2iCancel" class="btn hidden" data-i18n="result.cancel">Cancel</button>
+              <button id="t2iDownload" class="btn hidden" data-i18n="result.download">Download PNG</button>
+              <button id="t2iClear" class="btn ghost hidden" data-i18n="result.clear">Clear</button>
+            </div>
+          </div>
+          <div id="t2iProgress" class="progress hidden">
+            <div class="bar"><div id="t2iBar" class="fill"></div></div>
+            <span id="t2iStage" data-i18n="result.waiting">Waiting…</span>
+          </div>
+          <div id="t2iCanvas" class="canvas">
+            <p class="placeholder" data-i18n="t2i.placeholder">No image in memory. Generated files are not written to disk.</p>
+          </div>
+          <div id="t2iMetaRow" class="meta-row">
+            <div id="t2iMeta" class="meta"></div>
+            <button id="t2iReuseSeed" class="btn ghost hidden" data-i18n="result.reuse_seed">Reuse seed</button>
+          </div>
+          <div id="t2iHistory" class="history-strip hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-edit" class="panel">
+      <div class="grid">
+        <div class="card controls">
+          <h2 data-i18n="edit.heading">Multi-image Editor</h2>
+          <div id="dropzone" class="dropzone">
+            <div data-i18n-html="edit.dropzone_html"><strong>Drag 1–3 images</strong> or <span class="link">choose files</span></div>
+            <input id="editFiles" type="file" accept="image/png,image/webp,image/jpeg" multiple hidden>
+            <small data-i18n="edit.dropzone_note">PNG/WebP with alpha supported · kept in RAM only</small>
+          </div>
+          <div id="thumbs" class="thumbs"></div>
+          <div id="maskPanel" class="disk-save hidden">
+            <div class="out-head" style="margin-bottom:8px">
+              <strong data-i18n="edit.mask_heading">Inpainting mask brush</strong>
+              <label class="check" style="margin:0"><input id="maskEnable" type="checkbox"> <span data-i18n="edit.mask_enable">Use mask on ref #1</span></label>
+            </div>
+            <div id="maskControls" class="hidden">
+              <div class="mask-stage">
+                <img id="maskBaseImg" alt="Ref #1">
+                <canvas id="maskCanvas"></canvas>
+              </div>
+              <div class="row" style="margin-top:8px">
+                <label><span data-i18n="edit.mask_brush">Brush size</span>
+                  <input id="maskBrush" type="range" min="6" max="64" value="24">
+                </label>
+                <label><span data-i18n="edit.mask_strength">Strength</span> <span id="maskStrengthVal" class="hint">0.90</span>
+                  <input id="maskStrength" type="range" min="0.50" max="1.00" step="0.05" value="0.90">
+                </label>
+              </div>
+              <div class="dl-actions">
+                <button id="maskEraser" type="button" class="btn" data-i18n="edit.mask_eraser">Eraser</button>
+                <button id="maskUndo" type="button" class="btn" data-i18n="edit.mask_undo">Undo</button>
+                <button id="maskClear" type="button" class="btn ghost" data-i18n="edit.mask_clear">Clear</button>
+              </div>
+            </div>
+          </div>
+          <label><span data-i18n="edit.instruction">Edit instruction</span>
+            <textarea id="editPrompt" rows="5" data-i18n-placeholder="edit.instruction_ph" placeholder="E.g. Replace text 'ABC' with 'Qwen 2.1' keeping the same font…"></textarea>
+          </label>
+          <div class="row">
+            <label><span data-i18n="t2i.model">Model</span>
+              <select id="editVariant">
+                <option value="turbo" data-i18n="t2i.variant_turbo">Turbo · 8 steps (recommended)</option>
+                <option value="standard" data-i18n="t2i.variant_standard">Standard · 20 steps</option>
+              </select>
+            </label>
+            <label><span data-i18n="t2i.resolution">Resolution</span>
+              <select id="editSize">
+                <option value="384x384">384 × 384 (ultra-fast)</option>
+                <option value="512x512" selected>512 × 512 (fast default)</option>
+                <option value="512x768">512 × 768 (portrait)</option>
+                <option value="768x512">768 × 512 (landscape)</option>
+                <option value="768x768">768 × 768</option>
+                <option value="1024x1024">1024 × 1024</option>
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            <label><span data-i18n="t2i.seed">Seed</span> <span class="hint" data-i18n="t2i.seed_hint">-1 = random</span>
+              <input id="editSeed" type="number" value="-1">
+            </label>
+            <label><span data-i18n="t2i.cfg">CFG</span>
+              <input id="editCfg" type="number" step="0.1" min="0" max="20" value="1.0">
+            </label>
+          </div>
+          <div class="checks">
+            <label class="check"><input id="editRgba" type="checkbox"> <span data-i18n="edit.rgba">Keep / generate transparent background (RGBA)</span></label>
+            <label class="check"><input id="editPreview" type="checkbox" checked> <span data-i18n="t2i.preview">Step-by-step preview</span></label>
+          </div>
+          <button id="editRun" class="btn primary" data-i18n="edit.run">Apply edit</button>
+          <div class="vault-save hidden" id="editVaultBox">
+            <button id="editVault" class="btn" data-i18n="t2i.vault_btn">Encrypted Vault</button>
+            <label class="inline"><span data-i18n="t2i.autodestruct">Auto-destruct (s)</span>
+              <input id="editTtl" type="number" min="0" value="0" style="width:70px">
+            </label>
+            <button id="editDiskBtn" class="btn" data-i18n="t2i.save_disk_btn">Save to disk</button>
+          </div>
+          <div class="disk-save hidden" id="editDiskBox">
+            <label><span data-i18n="t2i.folder">Folder</span>
+              <input id="editDiskDir" type="text" placeholder="C:\QwenImage21\output">
+            </label>
+            <label><span data-i18n="t2i.filename">Filename</span>
+              <input id="editDiskName" type="text" placeholder="qwen21.png">
+            </label>
+            <button id="editDiskSave" class="btn primary" data-i18n="t2i.confirm_disk_save">Confirm PNG save (unencrypted)</button>
+          </div>
+        </div>
+
+        <div class="card output">
+          <div class="out-head">
+            <h2 data-i18n="result.heading">Result</h2>
+            <div class="out-actions">
+              <button id="editCancel" class="btn hidden" data-i18n="result.cancel">Cancel</button>
+              <button id="editDownload" class="btn hidden" data-i18n="result.download">Download PNG</button>
+              <button id="editClear" class="btn ghost hidden" data-i18n="result.clear">Clear</button>
+            </div>
+          </div>
+          <div id="editProgress" class="progress hidden">
+            <div class="bar"><div id="editBar" class="fill"></div></div>
+            <span id="editStage" data-i18n="result.waiting">Waiting…</span>
+          </div>
+          <div id="editCanvas" class="canvas">
+            <p class="placeholder" data-i18n="edit.placeholder">Upload a reference image and describe the edit.</p>
+          </div>
+          <div id="editMetaRow" class="meta-row">
+            <div id="editMeta" class="meta"></div>
+            <button id="editReuseSeed" class="btn ghost hidden" data-i18n="result.reuse_seed">Reuse seed</button>
+          </div>
+          <div id="editHistory" class="history-strip hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-models" class="panel">
+      <div class="grid">
+        <div class="card">
+          <h2 data-i18n="models.hw_heading">HardwareProfiler</h2>
+          <div id="hwInfo" class="kv" data-i18n="models.loading">Loading…</div>
+          <h2 style="margin-top:20px" data-i18n="models.license_heading">License and automatic download</h2>
+          <label class="check"><input id="licenseAccepted" type="checkbox"> <span data-i18n="models.license_accept">I have read and accept the Qwen Research License (research / evaluation only, non-commercial) for downloaded weights</span></label>
+          <label class="check"><input id="autoDownload" type="checkbox" checked> <span data-i18n="models.auto_download">Automatically download missing files on startup / generation</span></label>
+          <button id="downloadAll" class="btn" data-i18n="models.download_all">Download all core files</button>
+          <p class="license" data-i18n="models.license_notice_1">Weights are not included in the repository: they are downloaded by the user with SHA-256 verification and resumable download (HTTP Range). Independent, unaffiliated project; "Qwen" is a trademark of Hangzhou Tongyi Laboratory Technology Co., Ltd.</p>
+          <p class="license" data-i18n-html="models.license_notice_2_html">Qwen is licensed under the Qwen RESEARCH LICENSE AGREEMENT, Copyright (c) 2026 Hangzhou Tongyi Laboratory Technology Co., Ltd. All Rights Reserved. Full text: <a href="https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE" target="_blank" rel="noopener">Qwen Research License</a>.</p>
+        </div>
+        <div class="card">
+          <h2 data-i18n="models.manager_heading">Model Manager</h2>
+          <div id="modelList" class="models" data-i18n="models.loading">Loading…</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-privacy" class="panel">
+      <div class="grid">
+        <div class="card">
+          <h2 data-i18n="privacy.engine_heading">Engine and isolation settings</h2>
+          <label><span data-i18n="privacy.backend">Backend</span>
+            <select id="setBackend">
+              <option value="auto" data-i18n="privacy.backend_auto">Auto · sd.cpp Vulkan (universal)</option>
+              <option value="sycl" data-i18n="privacy.backend_sycl">Intel oneAPI / SYCL (dedicated build)</option>
+              <option value="openvino" data-i18n="privacy.backend_openvino">OpenVINO GenAI (separate IR weights, v1.5)</option>
+            </select>
+          </label>
+          <label><span data-i18n="privacy.isolation">Core isolation</span>
+            <select id="setIsolation">
+              <option value="off" data-i18n="privacy.iso_off">Off · loopback only + optional Airgap</option>
+              <option value="appcontainer" data-i18n="privacy.iso_appcontainer">Windows AppContainer (network disabled)</option>
+              <option value="container" data-i18n="privacy.iso_container">Ephemeral container (Linux Podman/Docker)</option>
+            </select>
+          </label>
+          <div id="isolationNote" class="meta"></div>
+          <label><span data-i18n="privacy.decoder">VAE Decoder</span>
+            <select id="setDecoder">
+              <option value="vae" data-i18n="privacy.dec_vae">Full VAE BF16 (high fidelity / RGBA)</option>
+              <option value="tae" data-i18n="privacy.dec_tae">TAEQI2.1 (fast / lightweight)</option>
+            </select>
+          </label>
+          <div class="checks">
+            <label class="check"><input id="setSequential" type="checkbox" checked> <span data-i18n="privacy.sequential">Sequential pipeline (CPU offload + VAE tiling)</span></label>
+            <label class="check"><input id="setLora" type="checkbox"> <span data-i18n="privacy.lora">Apply 8-step Turbo LoRA</span></label>
+          </div>
+          <p class="license" data-i18n-html="privacy.airgap_hint_html">Airgap Mode: set <code>QWEN21_AIRGAP=1</code> before launch to block all downloads.</p>
+        </div>
+        <div class="card">
+          <h2 data-i18n="privacy.vault_heading">Encrypted Vault · crypto-shredding</h2>
+          <p class="license" data-i18n="privacy.vault_desc">AES-256-GCM with a unique per-file key protected by Windows DPAPI; no EXIF, prompt, or metadata. Deleting the key makes the ciphertext unrecoverable even on SSD/UFS.</p>
+          <div id="vaultList" class="models" data-i18n="privacy.vault_empty">No images in Vault.</div>
+          <button id="shredAll" class="btn danger" data-i18n="privacy.shred_all">Destroy entire Vault</button>
+        </div>
+      </div>
+      <div class="grid" style="margin-top:18px">
+        <div class="card">
+          <h2 data-i18n="privacy.panic_heading">What «Reset session» does</h2>
+          <p class="license" data-i18n-html="privacy.panic_desc_html">Clears <strong>only images and previews currently in RAM</strong>, zeroes host buffers, restarts the C++ core (releasing VRAM), and rotates the session token. <strong>Does NOT delete</strong> individual images saved in the Vault or PNGs saved to disk.</p>
+          <label class="check"><input id="panicShredVault" type="checkbox"> <span data-i18n="privacy.panic_include_vault">Also destroy all encrypted Vault keys</span></label>
+          <button id="panicBtn2" class="btn danger" data-i18n="top.panic_btn">Reset session</button>
+        </div>
+        <div class="card">
+          <h2 data-i18n="privacy.saved_heading">Files saved outside Vault (unencrypted)</h2>
+          <label><span data-i18n="privacy.default_dir">Default folder</span>
+            <input id="setOutputDir" type="text" placeholder="C:\QwenImage21\output">
+          </label>
+          <div id="savedList" class="models" data-i18n="privacy.saved_empty">No PNGs saved in folder.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="onboardingModal" class="modal hidden">
+    <div class="modal-card card">
+      <h2 data-i18n="onb.title">Welcome to Local Image Workbench</h2>
+      <p class="license" data-i18n="onb.body">100% local &amp; offline runner. Images and prompts stay in RAM (Zero-Trace) unless you explicitly save to the encrypted Vault or disk.</p>
+      <label class="check" style="margin:12px 0"><input id="onbLicense" type="checkbox"> <span data-i18n="models.license_accept">I have read and accept the Qwen Research License (research / evaluation only, non-commercial) for downloaded weights</span></label>
+      <div class="dl-actions">
+        <button id="onbDownload" class="btn primary" style="width:auto" data-i18n="onb.download">Accept &amp; Download Core Models</button>
+        <button id="onbSkip" class="btn ghost" data-i18n="onb.skip">Skip / Airgap</button>
+      </div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="/i18n.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

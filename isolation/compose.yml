@@ -1,0 +1,28 @@
+# Container effimero isolato per Linux (Podman / Docker) con GPU Vulkan.
+# Rete disabilitata, rootfs read-only, modelli in sola lettura, output su tmpfs (RAM).
+services:
+  qwen21-core:
+    image: ghcr.io/leejet/stable-diffusion.cpp:master-vulkan
+    read_only: true
+    network_mode: none
+    tmpfs:
+      - /run:rw,noexec,nosuid,size=64m
+      - /output:rw,nosuid,size=512m
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - ../models:/models:ro
+    working_dir: /app
+    command:
+      - /sd-server
+      - --listen-ip=0.0.0.0
+      - --listen-port=8368
+      - --model-dir=/models
+      - --weight-residency-ttl=0
+      - --no-media-view
+      - --disable-image-metadata
+      - --offload-to-cpu
+      - --vae-tiling
+      - --model-args=qwen_image_2_1_prefix_cache_type=q8_0
+    ports:
+      - "127.0.0.1:8368:8368"

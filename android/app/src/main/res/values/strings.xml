@@ -1,0 +1,263 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Default/fallback language: English. Add a new language with res/values-<code>/strings.xml
+     (include language_native_name). -->
+<resources>
+    <string name="app_name">Local Image Workbench</string>
+    <string name="language_native_name">English</string>
+    <string name="app_subtitle">Offline runner for Qwen-Image-2.1 · Zero-Trace · isolated :inference</string>
+    <string name="top_zero_trace">Zero-Trace</string>
+    <string name="badge_threads">%1$d threads</string>
+    <string name="status_profile">Profile %1$s · %2$d GB RAM · Vulkan=%3$s</string>
+    <string name="language_label">Language</string>
+    <string name="language_system">System</string>
+
+    <string name="tab_t2i">Text-to-Image</string>
+    <string name="tab_edit">Image Editor</string>
+    <string name="tab_models">Models &amp; Downloads</string>
+    <string name="tab_privacy">Vault &amp; Privacy</string>
+    <string name="vault_count">Vault: %1$d encrypted items</string>
+
+    <!-- Common -->
+    <string name="cancel">Cancel</string>
+    <string name="cancel_button">Cancel</string>
+    <string name="confirm">Confirm</string>
+    <string name="optional">optional</string>
+    <string name="error_generic">Error</string>
+    <string name="result_heading">Result</string>
+    <string name="result_waiting">Waiting…</string>
+    <string name="result_placeholder">No image in memory. Generated files are not written to disk.</string>
+    <string name="autodestruct_label">Auto-destruct (s)</string>
+    <string name="save_vault_button">Encrypted Vault</string>
+    <string name="export_png_button">Export PNG</string>
+    <string name="clear_ram_button">Clear RAM</string>
+    <string name="export_warning_title">Export unencrypted PNG</string>
+    <string name="export_warning_text">The exported file is NOT encrypted and cannot be crypto-shredded. Use the Vault to keep it protected. Continue?</string>
+    <string name="export_confirm">Export</string>
+    <string name="export_done">PNG exported (no metadata, unencrypted)</string>
+    <string name="export_failed">Export failed</string>
+
+    <!-- Status -->
+    <string name="status_generating">Generating…</string>
+    <string name="status_cancelling">Cancelling…</string>
+    <string name="status_completed">Completed</string>
+    <string name="status_cancelled">Generation cancelled</string>
+    <string name="status_decode_failed">Image decode failed</string>
+    <string name="status_busy">Generation already in progress</string>
+    <string name="status_saved_vault">Saved to the encrypted Vault (crypto-shredding available)</string>
+    <string name="status_saved_vault_ttl">Saved to the encrypted Vault · auto-destruct in %1$d s</string>
+    <string name="status_cleared_ram">Image removed from RAM</string>
+    <string name="error_load_weights">Cannot load the model weights</string>
+    <string name="error_missing_vision_mmproj">Image editing with a GGUF text encoder requires mmproj-Qwen3VL-8B-Instruct-F16.gguf. Download or import it in Models &amp; Downloads.</string>
+    <string name="profile_unsupported_error">Unsupported device (&lt; 8 GB RAM)</string>
+    <string name="profile_downgraded_lmkd">The system stopped :inference due to low memory. New profile: %1$s (%2$d px).</string>
+    <string name="lmkd_downgraded">Out of memory (lmkd): profile automatically reduced to %1$s (%2$d px).</string>
+    <string name="lmkd_no_further_downgrade">Out of memory (lmkd) even at the minimum profile: generation stopped.</string>
+    <string name="thermal_severe">Device is hot: compute threads reduced.</string>
+    <string name="thermal_critical">Device is very hot: generation not recommended, threads reduced to the minimum.</string>
+
+    <!-- Progress stages -->
+    <string name="stage_loading">Loading weights</string>
+    <string name="stage_sampling">Sampling</string>
+    <string name="stage_other">Processing</string>
+
+    <!-- Notifications -->
+    <string name="notif_channel_name">Local inference</string>
+    <string name="notif_title">Local Image Workbench · :inference</string>
+    <string name="notif_ready">Engine ready</string>
+    <string name="notif_generating">Generating…</string>
+    <string name="notif_cancelling">Cancelling…</string>
+    <string name="notif_progress">%1$d/%2$d</string>
+    <string name="notif_backend">Backend: %1$s</string>
+    <string name="backend_active_label">Active backend: %1$s</string>
+    <string name="backend_chain_hint">Auto chain: Hexagon NPU (HTP0) → Vulkan GPU → CPU</string>
+    <string name="backend_pending_vulkan">GPU · Vulkan (auto)</string>
+    <string name="backend_pending_cpu">CPU (auto)</string>
+    <string name="backend_not_yet_probed">verified when generation starts</string>
+    <string name="action_cancel">Cancel</string>
+
+    <!-- Text-to-Image -->
+    <string name="t2i_heading">Generation</string>
+    <string name="prompt_label">Prompt</string>
+    <string name="prompt_placeholder">Describe the image…</string>
+    <string name="negative_prompt_label">Negative prompt</string>
+    <string name="negative_prompt_placeholder">Elements to avoid</string>
+    <string name="model_label">Model</string>
+    <string name="variant_turbo">Turbo · 8 steps (recommended)</string>
+    <string name="variant_standard">Standard · 20 steps</string>
+    <string name="resolution_label">Resolution</string>
+    <string name="seed_label">Seed</string>
+    <string name="seed_hint">-1 = random</string>
+    <string name="cfg_label">CFG</string>
+    <string name="rgba_label">Transparent RGBA output</string>
+    <string name="generate_button">Generate image</string>
+
+    <!-- Image Editor -->
+    <string name="edit_heading">Multi-image Editor</string>
+    <string name="edit_add_refs">Add 1–3 images</string>
+    <string name="edit_refs_note">PNG/WebP with alpha supported · kept in RAM only</string>
+    <string name="edit_max_refs">At most 3 reference images</string>
+    <string name="edit_remove_ref">Remove</string>
+    <string name="edit_instruction_label">Edit instruction</string>
+    <string name="edit_instruction_placeholder">E.g. Replace text \'ABC\' with \'Qwen 2.1\' keeping the same font…</string>
+    <string name="edit_rgba_label">Keep / generate transparent background (RGBA)</string>
+    <string name="edit_need_ref">Add at least one reference image</string>
+    <string name="edit_load_failed">Cannot read the selected image</string>
+    <string name="edit_apply_button">Apply edit</string>
+    <string name="edit_placeholder">Add a reference image and describe the edit.</string>
+
+    <!-- Models & Downloads -->
+    <string name="models_hw_heading">HardwareProfiler</string>
+    <string name="models_profile">Profile</string>
+    <string name="models_available">available</string>
+    <string name="models_unavailable">not available</string>
+    <string name="models_pipeline_value">%1$d² · %2$d steps · 3-stage sequential</string>
+    <string name="models_threads">%1$d threads</string>
+    <string name="models_disk_free">Free space</string>
+    <string name="models_license_heading">License and downloads</string>
+    <string name="models_license_accept">I have read and accept the Qwen Research License (research / evaluation only, non-commercial) for downloaded weights</string>
+    <string name="models_license_open">Open license text</string>
+    <string name="models_license_text_title">Qwen Research License and NOTICE</string>
+    <string name="models_license_notice">Weights are not bundled in the app: the user downloads them with SHA-256 verification and resumable download (HTTP Range). Independent, unaffiliated project; "Qwen" is a trademark of Hangzhou Tongyi Laboratory Technology Co., Ltd.</string>
+    <string name="models_wifi_only">Wi-Fi only (turn off to allow mobile data)</string>
+    <string name="models_airgap">Airgap / offline: block downloads</string>
+    <string name="models_airgap_blocked">Airgap is on: downloads blocked</string>
+    <string name="models_license_required">Accept the license to enable downloads</string>
+    <string name="models_download_core">Download core files</string>
+    <string name="models_downloads_started">Downloads started (resumable, SHA-256 verification).</string>
+    <string name="models_manager_heading">Model Manager</string>
+    <string name="models_size_label">Size</string>
+    <string name="models_missing">✗ missing</string>
+    <string name="models_partial">… partial (%1$d%%)</string>
+    <string name="models_verifying">Checking SHA-256…</string>
+    <string name="models_verified">✓ verified</string>
+    <string name="models_checksum">⚠ checksum</string>
+    <string name="models_downloading">Download %1$d%%</string>
+    <string name="models_download_button">Download (%1$s)</string>
+    <string name="models_resume">Resume</string>
+    <string name="models_pause">Pause</string>
+    <string name="models_cancel">Cancel</string>
+    <string name="models_paused">Download paused: partial file kept, resume with HTTP Range.</string>
+    <string name="models_cancelled">Download cancelled: partial file removed.</string>
+    <string name="models_import">Import offline</string>
+    <string name="models_importing">Importing…</string>
+    <string name="models_import_done">File imported and verified (SHA-256)</string>
+    <string name="models_import_failed">Import failed: %1$s</string>
+    <string name="models_error_sha">SHA-256 verification failed: file removed, try again</string>
+    <string name="models_error_size">file size does not match</string>
+    <string name="models_verify">Verify SHA-256</string>
+    <string name="models_verify_requested">Checking %1$s…</string>
+
+    <!-- Vault & Privacy -->
+    <string name="privacy_vault_heading">Encrypted Vault · crypto-shredding</string>
+    <string name="privacy_vault_desc">AES-256-GCM with a unique per-file key protected by Android Keystore; no EXIF, prompt or metadata. Deleting the key makes the ciphertext unrecoverable even on UFS.</string>
+    <string name="privacy_vault_empty">No images in the Vault.</string>
+    <string name="privacy_vault_created">Created %1$s</string>
+    <string name="privacy_vault_autodestruct"> · auto-destruct %1$s</string>
+    <string name="privacy_vault_open">View</string>
+    <string name="privacy_vault_shred">Crypto-shred</string>
+    <string name="privacy_vault_unavailable">Image not available in the Vault</string>
+    <string name="privacy_vault_opened">Image decrypted in RAM (no file written to disk).</string>
+    <string name="privacy_shred_all">Destroy entire Vault</string>
+    <string name="privacy_shred_done">Key and ciphertext destroyed (crypto-shredding).</string>
+    <string name="privacy_shred_all_done">%1$d items crypto-shredded.</string>
+    <string name="privacy_shred_all_confirm_title">Destroy the entire Vault?</string>
+    <string name="privacy_shred_all_confirm_text">Permanently destroy all Vault keys and files?</string>
+    <string name="privacy_biometric">Protect the Vault with biometrics or device credentials</string>
+    <string name="privacy_vault_locked">Vault locked</string>
+    <string name="privacy_locked_desc">Vault images are hidden. Unlock to view or delete them.</string>
+    <string name="privacy_unlock">Unlock</string>
+    <string name="privacy_unlock_title">Unlock the Vault</string>
+    <string name="privacy_unlock_subtitle">Authenticate to view encrypted images</string>
+    <string name="privacy_unlocked">Vault unlocked for this session.</string>
+    <string name="privacy_biometric_unavailable">Biometrics/credentials not available on this device</string>
+    <string name="privacy_biometric_auth_failed">Authentication failed: %1$s</string>
+    <string name="privacy_ttl_desc">Images saved with a TTL are deleted by a WorkManager job even if the app is closed.</string>
+    <string name="privacy_session_heading">What «Reset session» does</string>
+    <string name="privacy_session_desc">Clears only the images and previews currently in RAM, zeroes buffers and restarts the C++ core (releasing memory). It does NOT delete individual images saved in the Vault or exported PNGs.</string>
+    <string name="privacy_include_vault">Also destroy all encrypted Vault keys</string>
+    <string name="session_reset_button">Reset session</string>
+    <string name="session_reset_ram">Session reset: RAM buffers cleared. Vault and exported files untouched.</string>
+    <string name="session_reset_vault">Session reset and %1$d Vault items crypto-shredded.</string>
+    <string name="privacy_close">Close</string>
+
+    <!-- Input & Session Hardening + Privacy Keyboard -->
+    <string name="privacy_security_heading">Input &amp; session security</string>
+    <string name="privacy_keyboard_toggle">Built-in privacy keyboard (bypasses system keyboard)</string>
+    <string name="privacy_autowipe_bg">Auto-wipe RAM when app goes to background</string>
+    <string name="privacy_hardening_note">Active protections: FLAG_SECURE, anti-tapjacking, no autofill, Android 14+ accessibility protection, StrongBox Keystore (when available), automatic Vault lock in background.</string>
+    <string name="kbd_badge">Private IME</string>
+    <string name="kbd_title">Private keyboard · no system IME</string>
+    <string name="kbd_tap_to_type">Tap to type with private keyboard…</string>
+    <string name="kbd_shuffle">Shuffle</string>
+    <string name="kbd_clear">Clear</string>
+    <string name="kbd_done">Hide</string>
+    <string name="kbd_space">Space</string>
+
+    <!-- Fast defaults, Session History, Seed Reuse, Vault Thumbnails & Editor Usability -->
+    <string name="decoder_label">Decoder</string>
+    <string name="decoder_tae_fast">TAEQI2.1 (fast)</string>
+    <string name="decoder_vae_full">VAE BF16 (RGBA)</string>
+    <string name="steps_label">Steps</string>
+    <string name="reuse_seed_button">Reuse seed</string>
+    <string name="seed_reused_status">Seed %1$d copied to prompt settings</string>
+    <string name="result_meta_line">%1$d×%2$d · %3$s · Seed: %4$d</string>
+    <string name="session_history_heading">Session history (RAM only · %1$d)</string>
+    <string name="edit_refs_header">Reference images (%1$d/%2$d)</string>
+    <string name="edit_clear_all_refs">Clear all</string>
+    <string name="edit_use_result_ref">Use result</string>
+    <string name="edit_match_ref1">Match #1 (%1$d×%2$d)</string>
+    <string name="edit_advanced_show">Advanced settings ▾</string>
+    <string name="edit_advanced_hide">Advanced settings ▴</string>
+    <string name="edit_quick_presets">Quick edits</string>
+    <string name="edit_preset_bg_label">Remove BG (RGBA)</string>
+    <string name="edit_preset_bg_prompt">Remove the background cleanly, keeping only the main subject on a transparent background.</string>
+    <string name="edit_preset_text_label">Replace text</string>
+    <string name="edit_preset_text_prompt">Replace the text \'\' with \'\' while preserving the original font, color, and perspective.</string>
+    <string name="edit_preset_style_label">Style transfer</string>
+    <string name="edit_preset_style_prompt">Transform the style into cinematic studio photography while preserving the exact composition and subject.</string>
+    <string name="edit_preset_light_label">Relight</string>
+    <string name="edit_preset_light_prompt">Adjust lighting to warm golden-hour sunlight with natural soft shadows.</string>
+    <string name="edit_preset_merge_label">Combine refs</string>
+    <string name="edit_preset_merge_prompt">Combine the subject from the first image with the environment and style of the second image seamlessly.</string>
+
+    <!-- Bottom Nav, Top Reset/Panic Wipe, RAM Bar, ETA, Mask Inpainting & Onboarding -->
+    <string name="nav_t2i">Create</string>
+    <string name="nav_edit">Edit</string>
+    <string name="nav_models">Models</string>
+    <string name="nav_vault">Vault</string>
+    <string name="top_reset_btn">Reset</string>
+    <string name="panic_dialog_title">Reset session vs Panic Wipe</string>
+    <string name="panic_explain_session">• Reset session (default): clears ONLY images, previews, session history and prompts currently in RAM, and restarts the C++ engine. Your encrypted Vault and exported PNGs stay untouched.</string>
+    <string name="panic_explain_full">• Full Panic Wipe (check box below): also performs irreversible crypto-shredding of ALL keys and encrypted files in the Vault.</string>
+    <string name="panic_confirm_session">Reset RAM session</string>
+    <string name="panic_confirm_full">Panic Wipe (RAM + Vault)</string>
+    <string name="ram_bar_label">Free RAM: %1$.1f / %2$.1f GB</string>
+    <string name="ram_bar_low_warning">Low free RAM: use 256–384 px</string>
+    <string name="eta_format">%1$ds elapsed · ~%2$ds left</string>
+    <string name="elapsed_only_format">%1$ds elapsed</string>
+    <string name="edit_draw_mask">Draw mask (Inpaint)</string>
+    <string name="edit_mask_active">Mask active · %1$d%% strength</string>
+    <string name="edit_clear_mask">Clear mask</string>
+    <string name="mask_dialog_title">Inpainting mask brush</string>
+    <string name="mask_dialog_hint">Paint over the area you want to modify. Unpainted areas stay preserved.</string>
+    <string name="mask_brush_size">Brush size</string>
+    <string name="mask_strength">Denoising strength</string>
+    <string name="mask_eraser">Eraser</string>
+    <string name="mask_undo">Undo</string>
+    <string name="mask_clear">Clear</string>
+    <string name="mask_apply">Apply mask</string>
+    <string name="onb_step_counter">Step %1$d of %2$d</string>
+    <string name="onb_step1_title">100% Local &amp; Zero-Trace</string>
+    <string name="onb_step1_body">Images and prompts stay strictly in RAM. Nothing is ever saved to the Gallery or MediaStore unless you explicitly save to the encrypted Vault or export a PNG.</string>
+    <string name="onb_step2_title">Model License</string>
+    <string name="onb_step2_body">Weights are not bundled inside the APK. Before downloading, please review and accept the Qwen Research License (non-commercial research / evaluation).</string>
+    <string name="onb_step3_title">Hardware &amp; Models</string>
+    <string name="onb_step3_body">Detected profile: %1$s (%2$.1f / %3$.1f GB free RAM). Fast default: %4$d px, %5$d Turbo steps. You can raise resolution anytime.</string>
+    <string name="onb_next">Next</string>
+    <string name="onb_back">Back</string>
+    <string name="onb_skip">Skip</string>
+    <string name="onb_download_pack">Download recommended pack (Wi-Fi)</string>
+    <string name="onb_airgap_mode">Airgap / Offline mode (import later)</string>
+    <string name="onb_start_app">Start app</string>
+    <string name="onb_reopen_guide">Open setup guide</string>
+</resources>

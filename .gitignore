@@ -1,0 +1,48 @@
+# Pesi dei modelli (NON includere nel repository)
+UNET/
+VAE/
+Text-encoder/
+TAE/
+LoRA/
+models/
+*.gguf
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.bin
+
+# Runtime precompilato e file temporanei
+runtime/sdcpp/
+runtime/logs/
+runtime/vault/
+*.zip
+
+# Configurazione locale, sessione e output
+config.local.json
+settings.json
+output/
+dgl/
+*.png
+*.webp
+*.jpg
+__pycache__/
+*.pyc
+.venv/
+
+# Android build artifacts
+android/.gradle/
+android/.kotlin/
+android/build/
+android/local.properties
+android/app/build/
+android/app/.cxx/
+android/app/src/main/cpp/vendor/
+*.jks
+*.keystore
+*.apk
+.freebuff/
+
+# Documenti interni di specifiche / prompt (esclusi dal repo pubblico)
+QWEN_IMAGE_21_APP_SPEC.md
+android/ANDROID_AGENT_PROMPT.md
