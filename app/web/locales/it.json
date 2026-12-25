@@ -151,5 +151,8 @@
   "toast.init_error": "Errore inizializzazione: {msg}",
   "confirm.panic_vault": "Azzera sessione: cancellare le immagini in RAM, riavviare il motore E distruggere tutto il Vault cifrato? I PNG salvati in cartella restano intatti.",
   "confirm.panic_ram": "Azzera sessione: cancellare solo le immagini in RAM e riavviare il motore? Il Vault cifrato e i PNG salvati su disco NON vengono toccati.",
-  "confirm.shred_all": "Distruggere definitivamente tutte le chiavi e i file del Vault?"
+  "confirm.shred_all": "Distruggere definitivamente tutte le chiavi e i file del Vault?",
+  "wipe.title_ram": "Azzeramento sessione…",
+  "wipe.title_vault": "Panic Wipe in corso…",
+  "wipe.subtitle": "Pulizia buffer in RAM e riavvio del core C++ locale…"
 }

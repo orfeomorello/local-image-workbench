@@ -151,5 +151,8 @@
   "toast.init_error": "Initialization error: {msg}",
   "confirm.panic_vault": "Reset session: clear images in RAM, restart the engine AND destroy the entire encrypted Vault? PNGs saved in the folder remain intact.",
   "confirm.panic_ram": "Reset session: clear only images in RAM and restart the engine? The encrypted Vault and PNGs saved to disk will NOT be touched.",
-  "confirm.shred_all": "Permanently destroy all keys and files in the Vault?"
+  "confirm.shred_all": "Permanently destroy all keys and files in the Vault?",
+  "wipe.title_ram": "Resetting session…",
+  "wipe.title_vault": "Panic Wipe in progress…",
+  "wipe.subtitle": "Wiping RAM buffers and restarting the local C++ engine…"
 }

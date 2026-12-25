@@ -406,6 +406,24 @@ async function panicWipe() {
   const shredVault = !!$("panicShredVault")?.checked;
   const msg = shredVault ? t("confirm.panic_vault") : t("confirm.panic_ram");
   if (!confirm(msg)) return;
+
+  // Immediately obscure screen & clear client DOM before waiting for C++ engine restart
+  wipeClientMemory();
+  const overlay = $("wipeOverlay");
+  const titleEl = $("wipeTitle");
+  const timerEl = $("wipeTimer");
+  if (titleEl) titleEl.textContent = t(shredVault ? "wipe.title_vault" : "wipe.title_ram");
+  if (timerEl) timerEl.textContent = "0.0 s";
+  if (overlay) overlay.classList.remove("hidden");
+  const p1 = $("panicBtn");
+  const p2 = $("panicBtn2");
+  if (p1) p1.disabled = true;
+  if (p2) p2.disabled = true;
+  const t0 = performance.now();
+  const tick = setInterval(() => {
+    if (timerEl) timerEl.textContent = ((performance.now() - t0) / 1000).toFixed(1) + " s";
+  }, 100);
+
   try {
     const r = await api("/api/panic-wipe", { method: "POST", body: JSON.stringify({ shred_vault: shredVault }) });
     TOKEN = r.token;
@@ -414,7 +432,14 @@ async function panicWipe() {
       ? t("toast.panic_done_vault", { count: r.vault_shredded })
       : t("toast.panic_done_ram"));
     refreshStatus();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    clearInterval(tick);
+    if (overlay) overlay.classList.add("hidden");
+    if (p1) p1.disabled = false;
+    if (p2) p2.disabled = false;
+  }
 }
 
 window.addEventListener("pagehide", wipeClientMemory);
