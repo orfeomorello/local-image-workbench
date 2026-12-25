@@ -1,6 +1,7 @@
 """Isolamento del core di inferenza mantenendo l'accelerazione GPU.
 
-- Windows: AppContainer senza capabilities di rete (il processo non puo' aprire socket).
+- Windows: AppContainer senza capability 'internetClient' (nessun accesso Internet;
+  solo 'privateNetworkClientServer' + LoopbackExempt locale per /sdcpp/v1 su 127.0.0.1).
 - Linux: container Podman/Docker effimero con --network=none --read-only --tmpfs e /dev/dri.
 - Airgap Mode: blocca comunque ogni download dei pesi lato host.
 """
@@ -9,16 +10,18 @@ from __future__ import annotations
 
 import ctypes
 import os
-import struct
 import platform
 import shutil
+import struct
 import subprocess
+import time
 from ctypes import wintypes
 from pathlib import Path
 
-from config import HOST_IP, MODELS, RUNTIME, ROOT, SDCPP_PORT, VAULT_DIR
+from config import HOST_IP, MODELS, RUNTIME, ROOT, SDCPP_PORT
 
-APP_CONTAINER_SID = "S-1-15-2-1958404141-86561845-1752922682-3030337425-3662831143-1784631803-1129087"
+APP_CONTAINER_NAME = "LocalImageWorkbench.Core"
+PRIVATE_NET_CAP_SID = "S-1-15-3-3"  # privateNetworkClientServer (no internetClient)
 
 
 class LaunchResult:
@@ -28,160 +31,313 @@ class LaunchResult:
         self.note = note
 
 
-def _grant_read(principal: str, path: Path) -> None:
+def is_admin() -> bool:
+    """True se il processo corrente su Windows è elevato (Amministratore)."""
+    if platform.system() != "Windows":
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _grant_read(principal_sid: str, path: Path) -> None:
     if not path.exists():
         return
-    icacls = shutil.which("icacls.exe")
-    if icacls:
+    icacls = shutil.which("icacls.exe") or r"C:\Windows\System32\icacls.exe"
+    if icacls and os.path.isfile(icacls):
         subprocess.run(
-            [icacls, str(path), "/grant", f"*{principal}:(OI)(CI)(RX)"],
+            [icacls, str(path), "/grant", f"*{principal_sid}:(OI)(CI)(RX)"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            timeout=10,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
 
-def _sid_to_bytes(sid_string: str):
-    advapi32 = ctypes.windll.advapi32
-    kernel32 = ctypes.windll.kernel32
-    convert = advapi32.ConvertStringSidToSidW
-    convert.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
-    convert.restype = wintypes.BOOL
+def _ensure_appcontainer_sid() -> tuple[int, str]:
+    """Crea o recupera il profilo AppContainer di Windows e restituisce (PSID, SID string)."""
+    userenv = ctypes.WinDLL("userenv", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    userenv.CreateAppContainerProfile.argtypes = [
+        wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+    ]
+    userenv.CreateAppContainerProfile.restype = ctypes.c_long
+    userenv.DeriveAppContainerSidFromAppContainerName.argtypes = [
+        wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p),
+    ]
+    userenv.DeriveAppContainerSidFromAppContainerName.restype = ctypes.c_long
+    advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi32.FreeSid.argtypes = [ctypes.c_void_p]
     kernel32.LocalFree.argtypes = [ctypes.c_void_p]
 
-    ptr = ctypes.c_void_p()
-    if not convert(sid_string, ctypes.byref(ptr)):
-        raise OSError("ConvertStringSidToSidW fallita")
+    sid_ptr = ctypes.c_void_p()
+    hr = userenv.CreateAppContainerProfile(
+        APP_CONTAINER_NAME,
+        "Local Image Workbench",
+        "Isolated local inference engine",
+        None,
+        0,
+        ctypes.byref(sid_ptr),
+    )
+    if (hr & 0xFFFFFFFF) == 0x800700B7:  # ERROR_ALREADY_EXISTS
+        hr = userenv.DeriveAppContainerSidFromAppContainerName(APP_CONTAINER_NAME, ctypes.byref(sid_ptr))
+    if hr != 0 or not sid_ptr.value:
+        raise OSError(f"CreateAppContainerProfile fallita (HRESULT=0x{hr & 0xFFFFFFFF:08X})")
+
+    str_ptr = wintypes.LPWSTR()
+    if not advapi32.ConvertSidToStringSidW(sid_ptr, ctypes.byref(str_ptr)):
+        err = ctypes.get_last_error()
+        advapi32.FreeSid(sid_ptr)
+        raise OSError(err, "ConvertSidToStringSidW fallita")
     try:
-        sid_len = advapi32.GetLengthSid(ptr)
-        return ctypes.string_at(ptr, sid_len)
+        sid_str = str(str_ptr.value)
     finally:
-        kernel32.LocalFree(ptr)
+        kernel32.LocalFree(str_ptr)
+    return int(sid_ptr.value), sid_str
 
 
 def launch_appcontainer(args: list[str], cwd: Path, stdout) -> LaunchResult:
-    """Avvia sd-server dentro un AppContainer senza capability 'internetClient'."""
+    """Avvia sd-server dentro un AppContainer Windows senza capability 'internetClient'."""
     if platform.system() != "Windows":
         raise RuntimeError("AppContainer disponibile solo su Windows")
+    if not is_admin():
+        raise RuntimeError("Richiede avvio come Amministratore per abilitare AppContainer + loopback locale")
 
-    sid_bytes = _sid_to_bytes(APP_CONTAINER_SID)
-    _grant_read(APP_CONTAINER_SID, MODELS)
-    _grant_read(APP_CONTAINER_SID, RUNTIME)
-    _grant_read(APP_CONTAINER_SID, ROOT / "runtime" / "logs")
-    VAULT_DIR.mkdir(parents=True, exist_ok=True)
-    _grant_read(APP_CONTAINER_SID, VAULT_DIR)
+    import msvcrt
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009  # 9 | PROC_THREAD_ATTRIBUTE_INPUT
-    EXTENDED_STARTUPINFO_PRESENT = 0x00080000
-    STARTF_USESTDHANDLES = 0x00000100
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 
-    class SECURITY_CAPABILITIES(ctypes.Structure):
-        _fields_ = [
-            ("AppContainerSid", ctypes.c_void_p),
-            ("Capabilities", ctypes.c_void_p),
-            ("CapabilityCount", wintypes.DWORD),
-            ("Reserved", wintypes.DWORD),
+    advapi32.FreeSid.argtypes = [ctypes.c_void_p]
+    advapi32.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.ConvertStringSidToSidW.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+
+    sid_val, sid_str = _ensure_appcontainer_sid()
+    priv_sid_ptr = ctypes.c_void_p()
+    helper_proc = None
+
+    try:
+        # Concede accesso solo in lettura (RX) a pesi e runtime; MAI al Vault!
+        for ro_dir in (
+            MODELS,
+            RUNTIME,
+            ROOT / "runtime" / "logs",
+            ROOT / "UNET",
+            ROOT / "VAE",
+            ROOT / "Text-encoder",
+            ROOT / "TAE",
+            ROOT / "LoRA",
+        ):
+            if ro_dir.exists():
+                _grant_read(sid_str, ro_dir)
+
+        checknet = shutil.which("CheckNetIsolation.exe") or r"C:\Windows\System32\CheckNetIsolation.exe"
+        if not os.path.isfile(checknet):
+            raise RuntimeError("CheckNetIsolation.exe non trovato")
+
+        subprocess.run(
+            [checknet, "LoopbackExempt", "-a", f"-p={sid_str}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        helper_proc = subprocess.Popen(
+            [checknet, "LoopbackExempt", "-is", f"-p={sid_str}"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        time.sleep(0.3)
+
+        if not advapi32.ConvertStringSidToSidW(PRIVATE_NET_CAP_SID, ctypes.byref(priv_sid_ptr)):
+            raise OSError(ctypes.get_last_error(), "ConvertStringSidToSidW fallita")
+
+        PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
+        EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+        STARTF_USESTDHANDLES = 0x00000100
+        CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+        class SID_AND_ATTRIBUTES(ctypes.Structure):
+            _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+        class SECURITY_CAPABILITIES(ctypes.Structure):
+            _fields_ = [
+                ("AppContainerSid", ctypes.c_void_p),
+                ("Capabilities", ctypes.c_void_p),
+                ("CapabilityCount", wintypes.DWORD),
+                ("Reserved", wintypes.DWORD),
+            ]
+
+        class STARTUPINFOW(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR),
+                ("lpDesktop", wintypes.LPWSTR), ("lpTitle", wintypes.LPWSTR),
+                ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
+                ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD),
+                ("dwXCountChars", wintypes.DWORD), ("dwYCountChars", wintypes.DWORD),
+                ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
+                ("lpReserved2", ctypes.c_void_p),
+                ("hStdInput", wintypes.HANDLE), ("hStdOutput", wintypes.HANDLE),
+                ("hStdError", wintypes.HANDLE),
+            ]
+
+        class STARTUPINFOEX(ctypes.Structure):
+            _fields_ = [("StartupInfo", STARTUPINFOW), ("lpAttributeList", ctypes.c_void_p)]
+
+        class PROCESS_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
+                ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD),
+            ]
+
+        osf = msvcrt.get_osfhandle(stdout.fileno())
+        kernel32.SetHandleInformation.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD]
+        kernel32.SetHandleInformation.restype = wintypes.BOOL
+        kernel32.SetHandleInformation(wintypes.HANDLE(osf), 1, 1)  # HANDLE_FLAG_INHERIT
+        kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+        kernel32.GetStdHandle.restype = wintypes.HANDLE
+
+        si = STARTUPINFOEX()
+        si.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEX)
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES
+        si.StartupInfo.hStdInput = kernel32.GetStdHandle(wintypes.DWORD(-10))
+        si.StartupInfo.hStdOutput = wintypes.HANDLE(osf)
+        si.StartupInfo.hStdError = wintypes.HANDLE(osf)
+
+        size = ctypes.c_size_t(0)
+        kernel32.InitializeProcThreadAttributeList.argtypes = [
+            ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(ctypes.c_size_t),
         ]
+        kernel32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
+        kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+        attr = ctypes.create_string_buffer(size.value)
+        if not kernel32.InitializeProcThreadAttributeList(attr, 1, 0, ctypes.byref(size)):
+            raise OSError(ctypes.get_last_error(), "InitializeProcThreadAttributeList fallita")
 
-    class STARTUPINFOW(ctypes.Structure):
-        _fields_ = [
-            ("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR),
-            ("lpDesktop", wintypes.LPWSTR), ("lpTitle", wintypes.LPWSTR),
-            ("dwX", wintypes.DWORD), ("dwY", wintypes.DWORD),
-            ("dwXSize", wintypes.DWORD), ("dwYSize", wintypes.DWORD),
-            ("dwXCountChars", wintypes.DWORD), ("dwYCountChars", wintypes.DWORD),
-            ("dwFillAttribute", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
-            ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD),
-            ("lpReserved2", ctypes.c_void_p),
-            ("hStdInput", wintypes.HANDLE), ("hStdOutput", wintypes.HANDLE),
-            ("hStdError", wintypes.HANDLE),
-        ]
+        kernel32.DeleteProcThreadAttributeList.argtypes = [ctypes.c_void_p]
+        try:
+            cap_attr = SID_AND_ATTRIBUTES(Sid=priv_sid_ptr.value, Attributes=0x00000004)  # SE_GROUP_ENABLED
+            cap = SECURITY_CAPABILITIES()
+            cap.AppContainerSid = sid_val
+            cap.Capabilities = ctypes.addressof(cap_attr)
+            cap.CapabilityCount = 1
 
-    class STARTUPINFOEX(ctypes.Structure):
-        _fields_ = [("StartupInfo", STARTUPINFOW), ("lpAttributeList", ctypes.c_void_p)]
+            kernel32.UpdateProcThreadAttribute.argtypes = [
+                ctypes.c_void_p, wintypes.DWORD, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
+                ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
+            ]
+            kernel32.UpdateProcThreadAttribute.restype = wintypes.BOOL
+            if not kernel32.UpdateProcThreadAttribute(
+                attr, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
+                ctypes.byref(cap), ctypes.sizeof(cap), None, None,
+            ):
+                raise OSError(ctypes.get_last_error(), "UpdateProcThreadAttribute fallita")
+            si.lpAttributeList = ctypes.addressof(attr)
 
-    class PROCESS_INFORMATION(ctypes.Structure):
-        _fields_ = [
-            ("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
-            ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD),
-        ]
+            pi = PROCESS_INFORMATION()
+            cmd = subprocess.list2cmdline(args)
+            kernel32.CreateProcessW.argtypes = [
+                wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p,
+                wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+                ctypes.c_void_p, ctypes.POINTER(PROCESS_INFORMATION),
+            ]
+            kernel32.CreateProcessW.restype = wintypes.BOOL
+            ok = kernel32.CreateProcessW(
+                args[0], cmd, None, None, True,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+                None, str(cwd), ctypes.byref(si), ctypes.byref(pi),
+            )
+            if not ok:
+                err = ctypes.get_last_error()
+                raise OSError(err, "CreateProcessW (AppContainer) fallita; verificare ACL su models/ e runtime/")
+        finally:
+            kernel32.DeleteProcThreadAttributeList(attr)
 
-    si = STARTUPINFOEX()
-    si.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEX)
-    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES
-    handle = int(stdout.fileno())
-    si.StartupInfo.hStdOutput = handle
-    si.StartupInfo.hStdError = handle
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.CloseHandle(pi.hThread)
 
-    size = wintypes.DWORD()
-    kernel32.InitializeProcThreadAttributeList.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
-    kernel32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
-    kernel32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
-    attr = ctypes.create_string_buffer(size.value)
-    if not kernel32.InitializeProcThreadAttributeList(attr, 1, 0, ctypes.byref(size)):
-        raise OSError("InitializeProcThreadAttributeList fallita")
+        class ProcWrapper:
+            def __init__(self, pid: int, handle: int, helper):
+                self.pid = pid
+                self._handle = handle
+                self._helper = helper
+                self.helper_proc = helper
+                self._closed = False
 
-    cap = SECURITY_CAPABILITIES()
-    sid_buf = ctypes.create_string_buffer(sid_bytes)
-    cap.AppContainerSid = ctypes.addressof(sid_buf)
-    cap.Capabilities = None
-    cap.CapabilityCount = 0
-    kernel32.UpdateProcThreadAttribute.argtypes = [
-        ctypes.c_void_p, wintypes.DWORD, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t,
-        ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t),
-    ]
-    kernel32.UpdateProcThreadAttribute.restype = wintypes.BOOL
-    if not kernel32.UpdateProcThreadAttribute(
-        attr, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-        ctypes.byref(cap), ctypes.sizeof(cap), None, None,
-    ):
-        raise OSError(ctypes.get_last_error(), "UpdateProcThreadAttribute fallita")
-    si.lpAttributeList = ctypes.addressof(attr)
+            def poll(self):
+                if self._closed:
+                    return 0
+                code = wintypes.DWORD()
+                kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+                kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+                if not kernel32.GetExitCodeProcess(self._handle, ctypes.byref(code)):
+                    return 0
+                return None if code.value == 259 else code.value
 
-    pi = PROCESS_INFORMATION()
-    cmd = subprocess.list2cmdline(args)
-    kernel32.CreateProcessW.argtypes = [
-        wintypes.LPCWSTR, wintypes.LPWSTR, ctypes.c_void_p, ctypes.c_void_p,
-        wintypes.BOOL, wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
-        ctypes.c_void_p, ctypes.POINTER(PROCESS_INFORMATION),
-    ]
-    kernel32.CreateProcessW.restype = wintypes.BOOL
-    ok = kernel32.CreateProcessW(
-        None, cmd, None, None, False,
-        EXTENDED_STARTUPINFO_PRESENT | getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        None, str(cwd), ctypes.byref(si), ctypes.byref(pi),
-    )
-    if not ok:
-        raise OSError(ctypes.get_last_error(), "CreateProcessW (AppContainer) fallita; verificare ACL su models/ e runtime/")
+            def terminate(self):
+                if not self._closed:
+                    kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+                    kernel32.TerminateProcess.restype = wintypes.BOOL
+                    kernel32.TerminateProcess(self._handle, 1)
+                if self._helper is not None:
+                    try:
+                        if self._helper.poll() is None:
+                            self._helper.terminate()
+                    except Exception:
+                        pass
 
-    kernel32.CloseHandle(pi.hThread)
+            def kill(self):
+                self.terminate()
 
-    class ProcWrapper:
-        def __init__(self, pid, handle):
-            self.pid = pid
-            self._handle = handle
+            def wait(self, timeout=None):
+                if not self._closed:
+                    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+                    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+                    ms = 0xFFFFFFFF if timeout is None else max(0, int(timeout * 1000))
+                    kernel32.WaitForSingleObject(self._handle, ms)
+                    kernel32.CloseHandle(self._handle)
+                    self._closed = True
+                if self._helper is not None:
+                    try:
+                        self._helper.wait(timeout=1.0)
+                    except Exception:
+                        try:
+                            self._helper.kill()
+                        except Exception:
+                            pass
+                return self.poll() or 0
 
-        def poll(self):
-            code = wintypes.DWORD()
-            kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-            kernel32.GetExitCodeProcess(self._handle, ctypes.byref(code))
-            return None if code.value == 259 else code.value
-
-        def terminate(self):
-            kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
-            kernel32.TerminateProcess(self._handle, 1)
-
-        def wait(self, timeout=None):
-            kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-            ms = 0xFFFFFFFF if timeout is None else int(timeout * 1000)
-            return kernel32.WaitForSingleObject(self._handle, ms)
-
-    return LaunchResult(
-        ProcWrapper(pi.dwProcessId, pi.hProcess),
-        "appcontainer",
-        "Core isolato in AppContainer senza capability di rete; GPU Vulkan accessibile.",
-    )
+        wrapper = ProcWrapper(pi.dwProcessId, int(pi.hProcess), helper_proc)
+        helper_proc = None  # owned by wrapper
+        return LaunchResult(
+            wrapper,
+            "appcontainer",
+            "Core isolato in Windows AppContainer (Internet bloccato, loopback locale consentito, GPU Vulkan attiva).",
+        )
+    except Exception:
+        if helper_proc is not None:
+            try:
+                helper_proc.terminate()
+                helper_proc.wait(timeout=1.0)
+            except Exception:
+                pass
+        raise
+    finally:
+        if priv_sid_ptr.value:
+            kernel32.LocalFree(priv_sid_ptr)
+        advapi32.FreeSid(ctypes.c_void_p(sid_val))
 
 
 def container_command(args: list[str]) -> list[str]:
@@ -190,10 +346,9 @@ def container_command(args: list[str]) -> list[str]:
     if not tool:
         raise RuntimeError("Podman o Docker non installato per l'isolamento in container")
     inner = [
-        "/app/runtime/sdcpp/sd-server.exe" if False else "/opt/sdcpp/sd-server",
+        "/opt/sdcpp/sd-server",
         "--listen-ip", "0.0.0.0", "--listen-port", str(SDCPP_PORT),
     ]
-    # Rimuove i path Windows dall'elenco argomenti e usa i mount Linux.
     skip = {"--api-key-file", "--model-dir", "--diffusion-model", "--llm", "--vae", "--output-dir"}
     it = iter(args)
     extra = []
@@ -228,31 +383,46 @@ def container_command(args: list[str]) -> list[str]:
 
 
 def has_impersonate_privilege() -> bool:
-    """AppContainer richiede SeImpersonatePrivilege (processo elevato)."""
+    """AppContainer richiede processo elevato / SeImpersonatePrivilege."""
     if platform.system() != "Windows":
         return False
     k = ctypes.WinDLL("kernel32", use_last_error=True)
-    tok = ctypes.c_void_p()
-    if not k.OpenProcessToken(k.GetCurrentProcess(), 0x0008, ctypes.byref(tok)):  # TOKEN_QUERY
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    k.GetCurrentProcess.restype = wintypes.HANDLE
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    k.CloseHandle.restype = wintypes.BOOL
+    adv.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    adv.OpenProcessToken.restype = wintypes.BOOL
+    adv.GetTokenInformation.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD),
+    ]
+    adv.GetTokenInformation.restype = wintypes.BOOL
+
+    tok = wintypes.HANDLE()
+    if not adv.OpenProcessToken(k.GetCurrentProcess(), 0x0008, ctypes.byref(tok)):  # TOKEN_QUERY
         return False
     try:
-        size = wintypes.DWORD()
-        k.GetTokenInformation(tok, 8, None, 0, ctypes.byref(size))  # TokenPrivileges
-        buf = ctypes.create_string_buffer(size.value)
-        if not k.GetTokenInformation(tok, 8, buf, size.value, ctypes.byref(size)):
+        size = wintypes.DWORD(0)
+        adv.GetTokenInformation(tok, 3, None, 0, ctypes.byref(size))  # TokenPrivileges = 3
+        if not size.value:
             return False
-        adv = ctypes.WinDLL("advapi32", use_last_error=True)
+        buf = ctypes.create_string_buffer(size.value)
+        if not adv.GetTokenInformation(tok, 3, buf, size.value, ctypes.byref(size)):
+            return False
 
         class LUID(ctypes.Structure):
             _fields_ = [("LowPart", wintypes.DWORD), ("HighPart", wintypes.LONG)]
 
+        adv.LookupPrivilegeValueW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.POINTER(LUID)]
+        adv.LookupPrivilegeValueW.restype = wintypes.BOOL
         luid = LUID()
         if not adv.LookupPrivilegeValueW(None, "SeImpersonatePrivilege", ctypes.byref(luid)):
             return False
-        target = (luid.LowPart, luid.HighPart & 0xffffffff)
+        target = (luid.LowPart, luid.HighPart & 0xFFFFFFFF)
         count = struct.unpack_from("<I", buf, 0)[0]
         for i in range(count):
-            p_low, p_high, attrs = struct.unpack_from("<IIQ", buf, 4 + i * 12)
+            p_low, p_high, attrs = struct.unpack_from("<III", buf, 4 + i * 12)
             if (p_low, p_high) == target:
                 return bool(attrs & 2)  # SE_PRIVILEGE_ENABLED
         return False
@@ -261,12 +431,12 @@ def has_impersonate_privilege() -> bool:
 
 
 def describe(mode: str) -> dict:
+    elevated = platform.system() == "Windows" and (is_admin() or has_impersonate_privilege())
     return {
         "mode": mode,
         "available": mode == "off"
-        or (mode == "appcontainer" and platform.system() == "Windows" and has_impersonate_privilege())
+        or (mode in ("appcontainer", "auto") and elevated)
         or (mode == "container" and bool(shutil.which("podman") or shutil.which("docker"))),
-        "elevation_required": mode in ("appcontainer", "auto") and platform.system() == "Windows"
-        and not has_impersonate_privilege(),
+        "elevation_required": mode in ("appcontainer", "auto") and platform.system() == "Windows" and not elevated,
         "airgap": os.environ.get("QWEN21_AIRGAP", "0") == "1",
     }

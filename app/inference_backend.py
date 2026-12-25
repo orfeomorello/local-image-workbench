@@ -182,6 +182,7 @@ class SdServerBackend(InferenceBackend):
         self._key_file: Path | None = None
         self._log_file = None
         self._job_handle: int | None = None
+        self._helper_job_handle: int | None = None
         atexit.register(self.stop)
 
     @property
@@ -248,8 +249,9 @@ class SdServerBackend(InferenceBackend):
             if not exe.is_file():
                 raise RuntimeError(f"Binario Vulkan non trovato: {exe}; eseguire setup.py")
 
+            LOGS.mkdir(parents=True, exist_ok=True)
             self._api_key = secrets.token_hex(32)
-            fd, key_name = tempfile.mkstemp(prefix="qwen21_key_", suffix=".txt")
+            fd, key_name = tempfile.mkstemp(prefix="sdcpp_key_", suffix=".txt", dir=str(LOGS))
             os.close(fd)
             self._key_file = Path(key_name)
             self._key_file.write_text(self._api_key + "\n", encoding="utf-8")
@@ -346,17 +348,43 @@ class SdServerBackend(InferenceBackend):
                 raise
 
             self._job_handle = _attach_kill_on_close_job(self.proc)
+            helper = getattr(self.proc, "helper_proc", None)
+            if helper is not None:
+                self._helper_job_handle = _attach_kill_on_close_job(helper)
 
-            deadline = time.time() + 90
-            while time.time() < deadline:
-                if self.proc.poll() is not None:
-                    raise RuntimeError("sd-server terminato all'avvio; vedere runtime/logs/sd-server.log")
+            if self.isolation_method == "appcontainer" and mode == "auto":
                 try:
-                    self._request("GET", "/sdcpp/v1/capabilities", timeout=2)
+                    self._wait_ready(20.0)
                     return
-                except RuntimeError:
-                    time.sleep(0.4)
-            raise RuntimeError("Timeout avvio sd-server")
+                except RuntimeError as e:
+                    # Fallback sicuro su loopback se AppContainer blocca Vulkan o loopback a runtime.
+                    try:
+                        if self.proc is not None and self.proc.poll() is None:
+                            self.proc.terminate()
+                            self.proc.wait(timeout=2.0)
+                    except BaseException:
+                        pass
+                    self.proc = None
+                    _close_job_handle(self._job_handle)
+                    self._job_handle = None
+                    _close_job_handle(self._helper_job_handle)
+                    self._helper_job_handle = None
+                    launch_plain(f"AppContainer non operativo ({e}); fallback su loopback.")
+                    self._job_handle = _attach_kill_on_close_job(self.proc)
+
+            self._wait_ready(90.0)
+
+    def _wait_ready(self, timeout_s: float) -> None:
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            if self.proc is None or self.proc.poll() is not None:
+                raise RuntimeError("sd-server terminato all'avvio; vedere runtime/logs/sd-server.log")
+            try:
+                self._request("GET", "/sdcpp/v1/capabilities", timeout=2)
+                return
+            except RuntimeError:
+                time.sleep(0.4)
+        raise RuntimeError("Timeout avvio sd-server")
 
     def healthy(self) -> bool:
         if self.proc is None or self.proc.poll() is not None or not self._api_key:
@@ -391,6 +419,8 @@ class SdServerBackend(InferenceBackend):
                 self.proc = None
                 _close_job_handle(self._job_handle)
                 self._job_handle = None
+                _close_job_handle(self._helper_job_handle)
+                self._helper_job_handle = None
                 if self._log_file:
                     try:
                         self._log_file.close()
