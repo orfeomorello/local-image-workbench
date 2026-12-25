@@ -323,7 +323,18 @@ class SdServerBackend(InferenceBackend):
                 )
 
             try:
-                if mode == "appcontainer" or (mode == "auto" and os.name == "nt"):
+                if os.name == "nt" and mode in ("auto", "firewall"):
+                    fw_ok, fw_note = isolation.ensure_firewall_isolation(exe)
+                    if fw_ok:
+                        self.isolation_method = "firewall"
+                        self.isolation_note = fw_note
+                        self.proc = subprocess.Popen(
+                            args, cwd=str(ROOT), stdout=self._log_file, stderr=subprocess.STDOUT,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                        )
+                    else:
+                        launch_plain(f"{fw_note} Fallback su loopback.")
+                elif mode == "appcontainer":
                     try:
                         result = isolation.launch_appcontainer(args, ROOT, self._log_file)
                         self.proc = result.proc

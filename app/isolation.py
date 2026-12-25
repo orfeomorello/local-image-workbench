@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import platform
 import shutil
@@ -22,6 +23,8 @@ from config import HOST_IP, MODELS, RUNTIME, ROOT, SDCPP_PORT
 
 APP_CONTAINER_NAME = "LocalImageWorkbench.Core"
 PRIVATE_NET_CAP_SID = "S-1-15-3-3"  # privateNetworkClientServer (no internetClient)
+FW_RULE_OUT = "LocalImageWorkbench-sd-server-BlockOut"
+FW_RULE_IN = "LocalImageWorkbench-sd-server-BlockIn"
 
 
 class LaunchResult:
@@ -192,7 +195,7 @@ def launch_appcontainer(args: list[str], cwd: Path, stdout) -> LaunchResult:
             )
             helper_proc = subprocess.Popen(
                 [checknet, "LoopbackExempt", "-is", f"-p={sid_str}"],
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.PIPE,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -470,13 +473,124 @@ def has_impersonate_privilege() -> bool:
         k.CloseHandle(tok)
 
 
+def check_firewall_isolation(exe_path: Path | None = None) -> tuple[bool, str]:
+    """Verifica se Windows Firewall (WFP) blocca Internet/LAN in ingresso e uscita per sd-server.exe."""
+    if platform.system() != "Windows":
+        return False, "Windows Firewall disponibile solo su Windows"
+
+    exe = str((exe_path or (RUNTIME / "sd-server.exe")).resolve()).lower()
+    ps_cmd = (
+        "$p = Get-NetFirewallProfile | ForEach-Object { @{Name=$_.Name; Enabled=[string]$_.Enabled} }; "
+        f"$r = Get-NetFirewallRule -Name '{FW_RULE_OUT}','{FW_RULE_IN}' -ErrorAction SilentlyContinue | "
+        "ForEach-Object { @{Name=$_.Name; Enabled=[string]$_.Enabled; Direction=[string]$_.Direction; "
+        "Action=[string]$_.Action; Program=($_ | Get-NetFirewallApplicationFilter).Program} }; "
+        "@{profiles=@($p); rules=@($r)} | ConvertTo-Json -Depth 4 -Compress"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        raw = (res.stdout or "").strip()
+        if not raw:
+            return False, "Impossibile interrogare Windows Firewall."
+        data = json.loads(raw)
+    except Exception as e:
+        return False, f"Errore controllo Windows Firewall ({e})."
+
+    profiles = {str(p.get("Name", "")).lower(): str(p.get("Enabled", "")).lower() for p in data.get("profiles", [])}
+    if profiles.get("private") not in ("true", "1") or profiles.get("public") not in ("true", "1"):
+        return False, "Windows Firewall non attivo sui profili Private/Public."
+
+    rules = {str(r.get("Name", "")): r for r in data.get("rules", []) if isinstance(r, dict)}
+    r_out = rules.get(FW_RULE_OUT)
+    r_in = rules.get(FW_RULE_IN)
+    if not r_out or not r_in:
+        return False, "Regole Windows Firewall (WFP) per sd-server.exe non ancora attive."
+
+    def _valid(rule: dict, direction: str) -> bool:
+        return (
+            str(rule.get("Enabled", "")).lower() == "true"
+            and str(rule.get("Direction", "")).lower() == direction
+            and str(rule.get("Action", "")).lower() == "block"
+            and str(rule.get("Program", "")).lower() == exe
+        )
+
+    if _valid(r_out, "outbound") and _valid(r_in, "inbound"):
+        return (
+            True,
+            "Windows Firewall (WFP): sd-server.exe bloccato su Internet e LAN (in/out), "
+            "solo loopback 127.0.0.1 + GPU Vulkan attivi.",
+        )
+    return False, "Regole Windows Firewall (WFP) per sd-server.exe non ancora attive."
+
+
+def ensure_firewall_isolation(exe_path: Path | None = None) -> tuple[bool, str]:
+    """Verifica o installa (se Amministratore) le regole Windows Firewall per sd-server.exe."""
+    ok, note = check_firewall_isolation(exe_path)
+    if ok:
+        return True, note
+    if not is_admin():
+        return (
+            False,
+            "Regole Windows Firewall (WFP) non ancora installate: avvia una sola volta run.bat come Amministratore "
+            "per installarle (resteranno attive anche negli avvii normali).",
+        )
+
+    exe = str((exe_path or (RUNTIME / "sd-server.exe")).resolve())
+    env = dict(os.environ)
+    env["LIW_FW_EXE"] = exe
+    ps_cmd = (
+        f"Remove-NetFirewallRule -Name '{FW_RULE_OUT}','{FW_RULE_IN}' -ErrorAction SilentlyContinue; "
+        f"New-NetFirewallRule -Name '{FW_RULE_OUT}' -DisplayName 'Local Image Workbench: Block sd-server Outbound' "
+        "-Direction Outbound -Program $env:LIW_FW_EXE -Action Block -Profile Any -Enabled True | Out-Null; "
+        f"New-NetFirewallRule -Name '{FW_RULE_IN}' -DisplayName 'Local Image Workbench: Block sd-server Inbound' "
+        "-Direction Inbound -Program $env:LIW_FW_EXE -Action Block -Profile Any -Enabled True | Out-Null"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if res.returncode != 0:
+            err = (res.stderr or res.stdout or "").strip()[:200]
+            return False, f"Installazione regole Firewall fallita ({err})."
+    except Exception as e:
+        return False, f"Installazione regole Firewall fallita ({e})."
+    return check_firewall_isolation(exe_path)
+
+
 def describe(mode: str) -> dict:
-    elevated = platform.system() == "Windows" and (is_admin() or has_impersonate_privilege())
+    is_win = platform.system() == "Windows"
+    elevated = is_win and (is_admin() or has_impersonate_privilege())
+    fw_active = check_firewall_isolation()[0] if is_win else False
+    if mode == "off":
+        avail = True
+        elev_req = False
+    elif mode in ("auto", "firewall"):
+        avail = fw_active or elevated
+        elev_req = is_win and not fw_active and not elevated
+    elif mode == "appcontainer":
+        avail = elevated
+        elev_req = is_win and not elevated
+    elif mode == "container":
+        avail = bool(shutil.which("podman") or shutil.which("docker"))
+        elev_req = False
+    else:
+        avail = False
+        elev_req = False
     return {
         "mode": mode,
-        "available": mode == "off"
-        or (mode in ("appcontainer", "auto") and elevated)
-        or (mode == "container" and bool(shutil.which("podman") or shutil.which("docker"))),
-        "elevation_required": mode in ("appcontainer", "auto") and platform.system() == "Windows" and not elevated,
+        "available": avail,
+        "elevation_required": elev_req,
         "airgap": os.environ.get("QWEN21_AIRGAP", "0") == "1",
     }

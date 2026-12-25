@@ -142,7 +142,7 @@ DEFAULT_SETTINGS = {
     "language": "auto",        # auto | en | it | ...
     "license_accepted": False,
     "auto_download": True,
-    "isolation": "auto",       # auto | off | appcontainer | container
+    "isolation": "auto",       # auto | firewall | off | appcontainer | container
     "backend": "auto",         # auto (Vulkan) | sycl | openvino
     "sequential_mode": True,   # pesi uno alla volta, offload CPU
     "decoder": "tae",          # tae (veloce) | vae (alta fedelta' / RGBA)
