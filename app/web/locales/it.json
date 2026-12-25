@@ -154,5 +154,5 @@
   "confirm.shred_all": "Distruggere definitivamente tutte le chiavi e i file del Vault?",
   "wipe.title_ram": "Azzeramento sessione…",
   "wipe.title_vault": "Panic Wipe in corso…",
-  "wipe.subtitle": "Pulizia buffer in RAM e riavvio del core C++ locale…"
+  "wipe.subtitle": "Pulizia della memoria e riavvio del motore locale…"
 }

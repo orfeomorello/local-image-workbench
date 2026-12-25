@@ -154,5 +154,5 @@
   "confirm.shred_all": "Permanently destroy all keys and files in the Vault?",
   "wipe.title_ram": "Resetting session…",
   "wipe.title_vault": "Panic Wipe in progress…",
-  "wipe.subtitle": "Wiping RAM buffers and restarting the local C++ engine…"
+  "wipe.subtitle": "Wiping memory and restarting the local engine…"
 }
