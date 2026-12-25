@@ -60,7 +60,7 @@ def inspect_gguf(path: os.PathLike | str, max_tensors: int = 400) -> dict:
                     n = struct.unpack("<Q", f.read(8))[0]
                     fmt = fmts[et]
                     return list(struct.unpack(fmt * n, f.read(struct.calcsize(fmt) * n)))
-                raise ValueError(f"Tipo GGUF non noto: {t}")
+                raise ValueError(f"Unknown GGUF type: {t}")
 
             kv = {}
             for _ in range(n_kv):
@@ -172,7 +172,7 @@ def _run_download(task: DownloadTask) -> None:
 
     try:
         if AIRGAP:
-            raise RuntimeError("Airgap Mode attivo: download disabilitati")
+            raise RuntimeError("Airgap Mode enabled: downloads are disabled")
         offset = dest.stat().st_size if dest.exists() else 0
         if offset > total:
             offset = 0
@@ -190,7 +190,7 @@ def _run_download(task: DownloadTask) -> None:
 
             free_gb = shutil.disk_usage(dest.parent).free / 1024**3
             if free_gb < (total - offset) / 1024**3 + RESERVE_GB:
-                raise RuntimeError("Spazio su disco insufficiente")
+                raise RuntimeError("Insufficient disk space")
 
             req = urllib.request.Request(entry["url"])
             req.add_header("Range", f"bytes={offset}-")
@@ -235,7 +235,7 @@ def _run_download(task: DownloadTask) -> None:
         digest = sha256_file(dest, task.cancel)
         if digest != expected:
             dest.unlink(missing_ok=True)
-            raise RuntimeError("Verifica SHA-256 fallita: file rimosso, riprova il download")
+            raise RuntimeError("SHA-256 verification failed: file removed, please retry download")
         task.state = "completed"
         task.speed = 0.0
     except Exception as e:
@@ -248,7 +248,7 @@ def _run_download(task: DownloadTask) -> None:
 
 def start_download(model_id: str) -> DownloadTask:
     if model_id not in MODEL_CATALOG:
-        raise ValueError(f"Modello sconosciuto: {model_id}")
+        raise ValueError(f"Unknown model: {model_id}")
     with MANAGER_LOCK:
         task = TASKS.get(model_id)
         if task and task.thread and task.thread.is_alive():
