@@ -492,6 +492,11 @@ function renderStatus(s) {
             </div></div>`;
     } else if (!m.present) {
       dl = `<div class="dl-actions"><button class="btn" data-dl="start" data-id="${m.id}">${t("models.download_btn", { size: fmtGB(m.size) })}</button></div>`;
+    } else {
+      dl = `<div class="dl-actions">
+        ${!m.sha256_ok ? `<button class="btn" data-dl="start" data-id="${m.id}">${t("models.download_btn", { size: fmtGB(m.size) })}</button>` : ""}
+        <button class="btn danger" data-del-model="${m.id}" data-label="${m.label}">${t("models.delete")}</button>
+      </div>`;
     }
     const layout = m.gguf ? `<div class="sub">${t("models.layout_info", { layout: m.gguf.layout, prefix: m.gguf.prefix, adapter: m.gguf.adapter })}</div>` : "";
     return `<div class="model-row">
@@ -507,6 +512,17 @@ function renderStatus(s) {
     b.onclick = async () => {
       try {
         await api("/api/downloads", { method: "POST", body: JSON.stringify({ id: b.dataset.id, action: b.dataset.dl }) });
+        refreshStatus();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+
+  document.querySelectorAll("[data-del-model]").forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm(t("confirm.delete_model", { label: b.dataset.label }))) return;
+      try {
+        await api(`/api/models/${encodeURIComponent(b.dataset.delModel)}`, { method: "DELETE" });
+        toast(t("toast.model_deleted", { label: b.dataset.label }));
         refreshStatus();
       } catch (e) { toast(e.message, true); }
     };

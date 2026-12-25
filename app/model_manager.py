@@ -280,6 +280,21 @@ def cancel_download(model_id: str) -> None:
             task.state = "cancelled"
 
 
+def delete_model(model_id: str) -> bool:
+    if model_id not in MODEL_CATALOG:
+        raise ValueError(f"Unknown model: {model_id}")
+    cancel_download(model_id)
+    entry = MODEL_CATALOG[model_id]
+    dest = model_path(entry)
+    part = dest.with_suffix(dest.suffix + ".part")
+    removed = False
+    for p in (dest, part):
+        if p.is_file():
+            p.unlink(missing_ok=True)
+            removed = True
+    return removed
+
+
 def downloads() -> list[dict]:
     with MANAGER_LOCK:
         return [t.to_dict() for t in TASKS.values()]

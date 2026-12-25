@@ -29,7 +29,10 @@ from config import (
 )
 from hardware_profiler import profile as hardware_profile
 from inference_backend import SdServerBackend
-from model_manager import downloads, ensure_links, missing, pause_download, start_download, cancel_download, status as model_status
+from model_manager import (
+    cancel_download, delete_model, downloads, ensure_links, missing,
+    pause_download, start_download, status as model_status,
+)
 
 BACKEND = SdServerBackend(settings=load_settings())
 STATE_LOCK = threading.RLock()
@@ -508,6 +511,14 @@ class Handler(BaseHTTPRequestHandler):
             eid = p.rsplit("/", 1)[-1]
             vault.shred(eid)
             self._json({"shredded": eid})
+            return
+        if p.startswith("/api/models/"):
+            mid = p.rsplit("/", 1)[-1]
+            try:
+                removed = delete_model(mid)
+                self._json({"deleted": mid, "removed": removed})
+            except Exception as e:
+                self._json({"error": str(e)}, 400)
             return
         if p.startswith("/api/saved-files/"):
             name = p.rsplit("/", 1)[-1]
