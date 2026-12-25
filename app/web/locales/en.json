@@ -108,6 +108,7 @@
   "privacy.backend_sycl": "Intel oneAPI / SYCL (dedicated build)",
   "privacy.backend_openvino": "OpenVINO GenAI (separate IR weights, v1.5)",
   "privacy.isolation": "Core isolation",
+  "privacy.iso_auto": "Auto · AppContainer if Admin, else loopback",
   "privacy.iso_off": "Off · loopback only + optional Airgap",
   "privacy.iso_appcontainer": "Windows AppContainer (network disabled)",
   "privacy.iso_container": "Ephemeral container (Linux Podman/Docker)",

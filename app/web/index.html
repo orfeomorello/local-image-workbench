@@ -260,6 +260,7 @@
           </label>
           <label><span data-i18n="privacy.isolation">Core isolation</span>
             <select id="setIsolation">
+              <option value="auto" data-i18n="privacy.iso_auto">Auto · AppContainer if Admin, else loopback</option>
               <option value="off" data-i18n="privacy.iso_off">Off · loopback only + optional Airgap</option>
               <option value="appcontainer" data-i18n="privacy.iso_appcontainer">Windows AppContainer (network disabled)</option>
               <option value="container" data-i18n="privacy.iso_container">Ephemeral container (Linux Podman/Docker)</option>
