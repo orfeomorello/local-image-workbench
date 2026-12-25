@@ -519,7 +519,7 @@ class SdServerBackend(InferenceBackend):
             model_files["tae"] = f"vae/{MODEL_CATALOG['tae']['filename']}"
         lora_entries = []
         if self.settings.get("lora") and model_path(MODEL_CATALOG["lora_turbo"]).is_file():
-            lora_entries = [{"path": f"loras/{MODEL_CATALOG['lora_turbo']['filename']}", "multiplier": 1.0}]
+            lora_entries = [{"path": MODEL_CATALOG["lora_turbo"]["filename"], "multiplier": 1.0}]
 
         payload = {
             "prompt": prompt,
@@ -541,7 +541,7 @@ class SdServerBackend(InferenceBackend):
             },
             "lora": lora_entries,
             "vae_tiling_params": {
-                "enabled": True,
+                "enabled": max(width, height) > 768,
                 "tile_size_w": 512,
                 "tile_size_h": 512,
             },
