@@ -313,7 +313,8 @@ class SdServerBackend(InferenceBackend):
                 pass
 
             LOGS.mkdir(parents=True, exist_ok=True)
-            self._log_file = open(LOGS / "sd-server.log", "ab")
+            self._log_path = LOGS / "sd-server.log"
+            self._log_file = open(self._log_path, "wb")
             def launch_plain(note: str):
                 self.isolation_method = "off"
                 self.isolation_note = note
@@ -438,6 +439,12 @@ class SdServerBackend(InferenceBackend):
                     except OSError:
                         pass
                     self._log_file = None
+                log_p = getattr(self, "_log_path", None) or (LOGS / "sd-server.log")
+                try:
+                    if log_p.is_file():
+                        log_p.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 if self._key_file:
                     try:
                         self._key_file.write_bytes(b"\x00" * max(64, len(self._api_key)))
