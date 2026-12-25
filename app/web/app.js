@@ -232,8 +232,40 @@ async function saveToVault(kind) {
 function readFileAsDataURL(file) {
   return new Promise((resolve, reject) => {
     const fr = new FileReader();
-    fr.onload = () => resolve(fr.result);
     fr.onerror = reject;
+    fr.onload = () => {
+      const rawUrl = fr.result;
+      const img = new Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        const maxDim = 1536;
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const needsResize = w > maxDim || h > maxDim || (file.size && file.size > 1.5 * 1024 * 1024);
+        if (!needsResize) {
+          resolve(rawUrl);
+          return;
+        }
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const nw = Math.max(32, Math.round(w * scale));
+        const nh = Math.max(32, Math.round(h * scale));
+        const c = document.createElement("canvas");
+        c.width = nw;
+        c.height = nh;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0, nw, nh);
+        // Preserve PNG alpha if input is PNG/WebP, otherwise compact JPEG 0.92
+        const isAlpha = /image\/(png|webp)/i.test(file.type || "");
+        const out = isAlpha ? c.toDataURL("image/png") : c.toDataURL("image/jpeg", 0.92);
+        // If PNG is still huge (> 2.5 MB base64), fall back to JPEG 0.92 unless RGBA mode is checked
+        if (out.length > 3_400_000 && !($("editRgba") && $("editRgba").checked)) {
+          resolve(c.toDataURL("image/jpeg", 0.92));
+        } else {
+          resolve(out);
+        }
+      };
+      img.src = rawUrl;
+    };
     fr.readAsDataURL(file);
   });
 }

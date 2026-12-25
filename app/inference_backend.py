@@ -91,6 +91,15 @@ class SdServerBackend(InferenceBackend):
                 raise RuntimeError(f"sd-server HTTP {e.code}: {detail[:400]}") from None
         except urllib.error.URLError as e:
             raise RuntimeError(f"sd-server non raggiungibile: {e.reason}") from None
+        except (ConnectionResetError, BrokenPipeError, OSError) as e:
+            if self.proc is not None and self.proc.poll() is not None:
+                # Il processo sd-server e' terminato inaspettatamente: ripulisci lo stato
+                # cosi' la prossima richiesta lo riavvia automaticamente.
+                self.stop()
+            raise RuntimeError(
+                f"Connessione chiusa da sd-server ({e}). "
+                "Possibile payload troppo grande o riavvio del core C++: riprova."
+            ) from None
 
     def start(self) -> None:
         with self._lock:
