@@ -1,105 +1,117 @@
-# Local Image Workbench · Runner offline per Qwen-Image-2.1 (PC + Android)
+# Local Image Workbench
 
-[English](README.md)
+[English](README.md) · [Release APK Android](https://github.com/orfeomorello/local-image-workbench/releases)
 
-Applicazione **100% locale/offline** per text-to-image ed editing multi-immagine con **Qwen-Image-2.1**, basata su `stable-diffusion.cpp` (core C++, Vulkan) su **Intel Arc A770 16 GB** e con scheletro sorgente Android. *Local Image Workbench* è il nome del prodotto; «Qwen-Image-2.1» è citato solo come modello supportato.
+Applicazione **100% locale, offline e Zero-Trace** per generazione text-to-image, editing multi-immagine e inpainting con **Qwen-Image-2.1** — per **PC (GPU Vulkan)** e **Android (`arm64-v8a`)**, basata su `stable-diffusion.cpp`.
 
-> **I pesi del modello NON sono inclusi nel repository.** Vengono forniti dall'utente oppure scaricati automaticamente dall'app dopo accettazione della Qwen Research License, con download riprendibile (HTTP Range) e verifica SHA-256.
+> **Nessun peso di modello è incluso** in questo repository o nell'APK Android. I pesi vengono importati localmente o scaricati su richiesta dall'app (download riprendibile HTTP Range + verifica SHA-256) dopo l'accettazione della licenza del modello.
 
-## Licenza
+---
 
-- **Codice dell'app**: **Apache License 2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE)) — uso anche commerciale del codice, con grant esplicita sui brevetti.
-- **Componenti terze**: `stable-diffusion.cpp` + `ggml` e binari Vulkan precompilati **MIT**; `cryptography` Apache-2.0 / BSD-3-Clause; AndroidX / Compose **Apache-2.0**; TAEQI2.1 **MIT** (built with Qwen).
-- **Pesi Qwen** (non inclusi): **Qwen Research License Agreement** — solo ricerca/valutazione non commerciale; per uso commerciale serve una licenza separata da Hangzhou Tongyi Laboratory Technology Co., Ltd.
-- In caso di redistribuzione dei pesi o di derivati, la licenza Qwen richiede: copia dell'accordo, attribuzione *"Qwen is licensed under the Qwen RESEARCH LICENSE AGREEMENT, Copyright (c) 2026 Hangzhou Tongyi Laboratory Technology Co., Ltd. All Rights Reserved."*, indicazione dei file modificati e **divieto di usare «Qwen» come nome primario del prodotto** (ammesso l'uso descrittivo). Per questo il prodotto si chiama *Local Image Workbench*; «Qwen» è un marchio di Hangzhou Tongyi Laboratory Technology Co., Ltd.
+## Funzionalità principali
 
-## Setup rapido (repository pulito, senza modelli)
+- **Text-to-Image & Editor multi-immagine:** generazione da prompt, editing con **1–3 immagini di riferimento RGBA** e **Pennello Maschera (Inpainting)** per modificare zone precise (mouse su PC, dito su Android).
+- **Accelerazione Hardware (Vulkan-first):**
+  - **PC:** gira su qualsiasi **GPU Vulkan 1.1+** (Intel Arc, AMD Radeon, NVIDIA GeForce) con pipeline sequenziale a 3 stadi (`--offload-to-cpu`, `--vae-tiling`, Flash Attention Diffusion, prefix cache `q8_0`) per funzionare anche su GPU con 12–16 GB di VRAM.
+  - **Android:** catena di fallback automatica a 3 livelli (**Qualcomm Hexagon NPU `HTP0`** se compilato con Hexagon SDK → **GPU Vulkan** → **CPU**), con badge del backend attivo in tempo reale, spia RAM libera, ETA e gestione termica/OOM automatica.
+- **Privacy Zero-Trace di default:**
+  - Prompt, latenti e immagini generate restano **solo in RAM** — nulla viene salvato su disco o in Galleria Android a meno di un salvataggio esplicito.
+  - Rimozione automatica dei metadati PNG (`EXIF`/`tEXt`/`iTXt`/`zTXt`/`tIME`) e azzeramento dei buffer in memoria.
+  - **Azzera sessione** (solo RAM) e **Panic Wipe** (RAM + distruzione Vault cifrato).
+  - **Vault cifrato:** AES-256-GCM con chiave univoca per immagine (Windows DPAPI / Linux PBKDF2 / Android Keystore StrongBox e TEE), miniature cifrate, timer di auto-distruzione e crypto-shredding.
+  - **Sicurezza Android:** `FLAG_SECURE` (blocca screenshot e anteprima app recenti), **Tastiera Privacy integrata** (zero `InputConnection` + tasti mescolabili), processo `:inference` isolato senza rete (seccomp-BPF) e blocco automatico del Vault in background.
+- **Interfaccia multilingua:** Italiano e Inglese inclusi, estendibile aggiungendo file di lingua.
+
+---
+
+## Avvio rapido — PC (Windows / Linux)
+
+### 1. Setup (clone pulito, senza pesi)
 
 ```powershell
 .\setup.bat --all --optional --yes
 ```
 
-Oppure, passo passo:
+Oppure passo passo:
 
 ```powershell
-python setup.py --check            # verifica hardware, runtime e checksum dei file presenti
-python setup.py --core             # scarica/verifica sd.cpp Vulkan (master-1307-0a45f1e)
-python setup.py --models           # scarica i 3 file core (DiT Turbo, Qwen3-VL-8B, VAE)
-python setup.py --models --optional# include anche TAEQI2.1, LoRA Turbo e DiT standard
-python setup.py --airgap           # nessuna rete: verifica solo i file già presenti
+python setup.py --check             # rileva RAM, GPU Vulkan, runtime e checksum
+python setup.py --core              # scarica/verifica il binario Vulkan di stable-diffusion.cpp
+python setup.py --models            # scarica i 3 file core (DiT Turbo, Text Encoder, VAE)
+python setup.py --models --optional # include anche TAEQI2.1, LoRA Turbo e DiT Standard
+python setup.py --airgap            # modalità offline: verifica solo i file locali
 ```
 
-Lo script:
-- rileva RAM/GPU/disco e mostra il profilo consigliato (`HardwareProfiler`);
-- verifica SHA-256 di ogni file e scarica solo i mancanti, riprendendo da `bytes=<offset>-`;
-- crea hardlink da `UNET/`, `VAE/`, `Text-encoder/`, `TAE/`, `LoRA/` verso le cartelle di categoria di `sd-server` (`models/`) **senza duplicare i GB su disco**;
-- installa `cryptography` (Vault AES-256-GCM) se assente;
-- registra l'accettazione della licenza in `settings.json` (escluso dal repository).
-
-## Avvio
+### 2. Avvio
 
 ```powershell
 .\run.bat
 ```
 
-UI web locale su **http://127.0.0.1:8369/** (loopback + token di sessione in RAM). Il core `sd-server.exe` gira su `127.0.0.1:8368` con chiave API casuale e viene riavviato da *Azzera sessione* / chiusura.
+Apri **http://127.0.0.1:8369/** nel browser (solo loopback locale con token di sessione in RAM).
 
-Variabili: `QWEN21_AIRGAP=1` blocca ogni download; `QWEN21_PORT`, `QWEN21_SDCPP_PORT` per porte custom.
+Variabili d'ambiente opzionali: `QWEN21_AIRGAP=1` (blocca ogni download), `QWEN21_PORT`, `QWEN21_SDCPP_PORT`.
 
-## Funzionalità implementate
+---
 
-**Generazione (§2, §3, §5)**
-- Text-to-Image e **Editor multi-immagine (1–3 riferimenti RGBA)**, prompt RGBA con prefisso/suffisso ufficiale Qwen.
-- Turbo 8 step (sigmas fissi, CFG 1.0) o Standard 20 step (CFG 6.0), risoluzioni multiple di 32, seed, CFG, anteprima live, cancellazione job.
-- Pipeline sequenziale 3 stadi: `run_once`/`--weight-residency-ttl 0`, `--offload-to-cpu`, `--vae-tiling`, prefix cache `q8_0`, Flash Attention Diffusion su Vulkan.
-- Decoder selezionabile: VAE completo BF16 (RGBA alta fedeltà) o **TAEQI2.1**; **LoRA Turbo** opzionale; backend `auto (Vulkan)` / `sycl` / profilo `openvino`.
+## Avvio rapido — Android (`arm64-v8a`)
 
-**Model Manager (§2, §7)**
-- Catalogo modulare con URL, dimensione, SHA-256 e licenza; rilevamento automatico del layout GGUF (**265 fused `gate_up`** vs **297 split**, con/senza prefisso `model.diffusion_model.`), gestito dalla `name_conversion` di sd.cpp.
-- Download automatico dei file mancanti all'avvio o alla generazione (se licenza accettata), con UI per **Avvia / Pausa / Riprendi / Annulla**, progresso, velocità, verifica SHA-256 e controllo spazio disco.
-- File opzionali: `taeqi2_1.safetensors` (30,6 MB), `qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors` (913 MB). `zen-image-edit` (Qwen3.5-0.8B + `text_fusion`) resta monitorato come integrazione futura.
+1. Scarica l'APK Release firmato (`LocalImageWorkbench-v*.apk`) dalla [pagina Releases](https://github.com/orfeomorello/local-image-workbench/releases).
+2. Installalo su un dispositivo Android `arm64-v8a` (minimo 8 GB di RAM; consigliati 12–16 GB).
+3. Segui l'**Onboarding guidato** in 3 passi e scarica (o importa offline via SAF) i pesi dalla scheda **Modelli**.
 
-**Privacy, Vault e Isolamento (§6)**
-- **Zero-Trace**: nessuna immagine, prompt o latente scritto su disco di default (`embed_image_metadata: false`, `--disable-image-metadata`, `--no-media-view`); stripping completo dei chunk PNG (EXIF/tEXt/iTXt/zTXt/tIME).
-- **Azzera sessione** (ex *Panic Wipe*): azzeramento esplicito dei buffer host (`ctypes.memset`), riavvio del core C++ con rilascio VRAM e rotazione del token di sessione. **Cancella solo le immagini in RAM**: non tocca il Vault né i PNG salvati su disco; nella scheda *Vault & Privacy* si può spuntare «Includi distruzione Vault» per cancellare anche le chiavi cifrate.
-- **Vault cifrato**: AES-256-GCM con **chiave univoca per file** protetta da **Windows DPAPI** (PBKDF2 + password su Linux); *crypto-shredding* di chiave + ciphertext (anche per singola immagine), timer di auto-distruzione, nessun metadato salvato.
-- **Salvataggio fuori dal Vault**: «Scarica PNG» (Download del browser) oppure «Salva su disco» con cartella e nome file a scelta (predefinita `C:\QwenImage21\output\`), PNG senza EXIF/prompt ma **non cifrato**; dalla scheda *Vault & Privacy* è possibile eliminare anche un singolo file salvato.
-- **Isolamento**: `AppContainer` Windows senza capability di rete (richiede privilegio `SeImpersonatePrivilege` → esecuzione elevata; con fallback esplicito su loopback se non elevato), container effimero Linux (`isolation/compose.yml`: `--network=none --read-only --tmpfs`, `/dev/dri`), **Airgap Mode**.
+Per compilare l'app Android dai sorgenti (NDK + Vulkan SDK + `stable-diffusion.cpp`), vedi [android/README.md](android/README.md).
 
-**Android (§4)** — `android/`: sorgenti Kotlin/Compose, `HardwareProfiler` (profili 8/12/16+ GB), `InferenceService` in `android:process=":inference"` + Foreground Service, ponte JNI `sd_jni.cpp` su C API sd.cpp con `run_once=true` e `ref_images` RGBA, `ModelManager` WorkManager (HTTP Range + SHA-256 in `getExternalFilesDir()`), `Vault` Android Keystore + crypto-shredding, `FLAG_SECURE`, `allowBackup="false"`. Vedi `android/README.md` per NDK/submodule (non compilato qui: NDK assente).
+---
 
-## Struttura
+## Pesi supportati
+
+L'app supporta due checkpoint DiT — **non sono duplicati**:
+- **Turbo** (`qwen-image-2.1-turbo-Q4_K_M.gguf`) — **predefinito / veloce** (4–8 step, CFG 1.0).
+- **Standard** (`qwen_image_2.1_Q4_K_M.gguf`) — **opzionale / maggior dettaglio** (20 step, CFG 6.0).
+
+| File | Ruolo | Dimensione | SHA-256 |
+|---|---|---|---|
+| `qwen-image-2.1-turbo-Q4_K_M.gguf` | DiT **Turbo** (predefinito, 4–8 step) | 4,20 GB | `8940E8B522AF886E0C0F5AFDDF720E82DD223CB9A43580B5F61C4D740452AC20` |
+| `qwen_image_2.1_Q4_K_M.gguf` | DiT **Standard** (opzionale, 20 step) | 4,19 GB | `DC956C958FBFA1D5C64EC316D7E865283D17D97A9EB332A4A74A4D63AFAAE9A5` |
+| `qwen3vl_8b_w4a8.safetensors` | Text Encoder (PC) | 6,31 GB | `7754425E55E7BEA2BFDE4DDE59A4CC236CB44E5EE9C215EA66EF8D47012824EB` |
+| `qwen_image_2.1_vae_bf16.safetensors` | VAE completo BF16 (alta fedeltà / RGBA) | 675 MB | `BB21F7473051E1AC368515DD3F2E15CD44D7A11748EE8823E1DDCA3E4876B7C9` |
+| `taeqi2_1.safetensors` | Decoder veloce TAE (opzionale, predefinito su preset velocità) | 30,6 MB | `6578B31CC5E336233A2C842EBA61B56425BBCAC97C7088705F7C7DB93291887E` |
+| `qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors` | Turbo LoRA (opzionale) | 913 MB | `208DD43250E1E01467BA190572AE2E7107A7870EC1FF026BC65F791FA1E80E95` |
+
+Su Android la scheda **Modelli** usa il Text Encoder in formato GGUF (`Qwen3VL-8B-Instruct-Q4_K_M.gguf` / `Q3_K_M.gguf`) con `mmproj` caricato su richiesta solo per l'Editing, così da ridurre l'uso di RAM.
+
+---
+
+## Struttura del repository
 
 | Percorso | Contenuto |
 |---|---|
-| `setup.py` / `setup.bat` | Setup automatico runtime + pesi, verifica SHA-256 |
-| `run.bat`, `app/server.py` | Host Web locale, API, download manager, Vault, salvataggio disco, Azzera sessione |
-| `app/config.py` | Manifest modelli con SHA-256, varianti, impostazioni |
-| `app/hardware_profiler.py` | RAM, Vulkan, GPU, disco, profilo consigliato |
-| `app/model_manager.py` | Inspector GGUF, hardlink, download riprendibile con pausa/ripresa |
-| `app/inference_backend.py` | `InferenceBackend` + `SdServerBackend` (/sdcpp/v1/img_gen) |
-| `app/vault.py` | AES-256-GCM, DPAPI, crypto-shredding, strip PNG |
-| `app/isolation.py`, `isolation/compose.yml` | AppContainer / container effimero |
-| `app/web/` | UI: T2I, Editor, Modelli & Download, Vault & Privacy |
-| `android/` | Sorgenti app Android (scheletro completo) |
+| `setup.py`, `setup.bat` | Setup automatico runtime Vulkan + pesi con verifica SHA-256 |
+| `run.bat`, `app/server.py` | Server Web locale, API, download manager, Vault, salvataggio disco, Azzera sessione / Panic Wipe |
+| `app/config.py`, `app/model_manager.py` | Catalogo modelli, inspector header GGUF, hardlink, download riprendibili |
+| `app/hardware_profiler.py` | Rilevamento RAM, GPU Vulkan, disco e profilo consigliato |
+| `app/inference_backend.py` | Astrazione `InferenceBackend` + `SdServerBackend` (`/sdcpp/v1/img_gen`) |
+| `app/vault.py` | Vault AES-256-GCM, DPAPI/PBKDF2, crypto-shredding, rimozione metadati PNG |
+| `app/isolation.py`, `isolation/compose.yml` | AppContainer Windows e container effimero Linux (`--network=none`) |
+| `app/web/` | UI Web multilingua (T2I, Editor + Pennello Maschera, Modelli, Vault & Privacy) |
+| `android/` | App Android completa (Kotlin/Compose + JNI/C++ NDK + unit test) |
+| `LICENSE`, `NOTICE` | Licenza Apache-2.0 e attribuzioni terze parti / modelli |
 
-## Modelli verificati
+---
 
-| File | Dimensione | SHA-256 |
-|---|---|---|
-| `qwen-image-2.1-turbo-Q4_K_M.gguf` | 4,20 GB | `8940E8B522AF886E0C0F5AFDDF720E82DD223CB9A43580B5F61C4D740452AC20` |
-| `qwen_image_2.1_Q4_K_M.gguf` | 4,19 GB | `DC956C958FBFA1D5C64EC316D7E865283D17D97A9EB332A4A74A4D63AFAAE9A5` |
-| `qwen3vl_8b_w4a8.safetensors` | 6,31 GB | `7754425E55E7BEA2BFDE4DDE59A4CC236CB44E5EE9C215EA66EF8D47012824EB` |
-| `qwen_image_2.1_vae_bf16.safetensors` | 675 MB | `BB21F7473051E1AC368515DD3F2E15CD44D7A11748EE8823E1DDCA3E4876B7C9` |
-| `taeqi2_1.safetensors` (opz.) | 30,6 MB | `6578B31CC5E336233A2C842EBA61B56425BBCAC97C7088705F7C7DB93291887E` |
-| `qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors` (opz.) | 913 MB | `208DD43250E1E01467BA190572AE2E7107A7870EC1FF026BC65F791FA1E80E95` |
+## Licenza e attribuzioni
 
-Pesi sotto **Qwen Research License** (ricerca / uso non commerciale); TAEQI2.1 sotto licenza MIT / pesi derivati.
+### Codice sorgente dell'app
+Rilasciato sotto **Apache License 2.0** ([LICENSE](LICENSE), [NOTICE](NOTICE)). È possibile usare, modificare e ridistribuire il codice (anche a fini commerciali), mantenendo i file `LICENSE` e `NOTICE`.
 
-## Verifiche eseguite su Intel Arc A770 16 GB
-- `setup.py --check`: tutti i file core verificati, layout GGUF 265 fused rilevato per entrambi i DiT.
-- T2I Turbo e **Editor con 1 reference**: completati con VAE bf16 e con **TAEQI2.1** in modalità sequenziale/offload.
-- Download manager: TAEQI2.1 scaricato con **pausa → ripresa** e SHA-256 verificato.
-- Vault: chunk `tEXt`/prompt rimosso, AES-256-GCM decrittato, crypto-shredding verificato.
-- Salvataggio fuori Vault con strip dei metadati + eliminazione singolo file; *Azzera sessione* (con/senza shred del Vault) e rotazione token; UI con 4 tab e zero errori in console.
-- AppContainer: rilevata correttamente l'esigenza di elevazione (`SeImpersonatePrivilege`) con fallback esplicito e core operativo.
+### Componenti di terze parti
+- `stable-diffusion.cpp` + `ggml` (core C++ e binari Vulkan): **MIT**
+- `cryptography` (Vault AES-GCM Python): **Apache-2.0 / BSD-3-Clause**
+- AndroidX / Jetpack Compose: **Apache-2.0**
+- TAEQI2.1: **MIT**
+
+### Pesi dei modelli (non inclusi)
+I pesi Qwen-Image-2.1, Qwen-Image-2.1-Turbo, Qwen3-VL-8B-Instruct e Turbo LoRA sono soggetti alla **Qwen Research License Agreement** (solo ricerca / valutazione / uso non commerciale; per uso commerciale è necessaria una licenza separata da Hangzhou Tongyi Laboratory Technology Co., Ltd.).
+
+*Local Image Workbench* è un prodotto indipendente; «Qwen-Image-2.1» è citato esclusivamente in senso descrittivo per indicare l'architettura del modello supportato.
