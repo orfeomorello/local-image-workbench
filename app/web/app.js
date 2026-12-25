@@ -294,6 +294,7 @@ function syncMaskPanel() {
     panel.classList.add("hidden");
     $("maskEnable").checked = false;
     $("maskControls").classList.add("hidden");
+    $("maskBaseImg").removeAttribute("src");
     clearMaskCanvas();
     return;
   }
@@ -383,6 +384,24 @@ async function confirmDiskSave(kind) {
   } catch (e) { toast(e.message, true); }
 }
 
+function wipeClientMemory() {
+  refs = [];
+  historyItems = { t2i: [], edit: [] };
+  vaultThumbs.clear();
+  maskHistory = [];
+  renderThumbs();
+  clearResult("t2i");
+  clearResult("edit");
+  renderHistory("t2i");
+  renderHistory("edit");
+  clearMaskCanvas();
+  $("maskBaseImg")?.removeAttribute("src");
+  document.querySelectorAll("#vaultList img, #vaultModal img").forEach((im) => im.removeAttribute("src"));
+  if ($("t2iPrompt")) $("t2iPrompt").value = "";
+  if ($("t2iNeg")) $("t2iNeg").value = "";
+  if ($("editPrompt")) $("editPrompt").value = "";
+}
+
 async function panicWipe() {
   const shredVault = !!$("panicShredVault")?.checked;
   const msg = shredVault ? t("confirm.panic_vault") : t("confirm.panic_ram");
@@ -390,22 +409,16 @@ async function panicWipe() {
   try {
     const r = await api("/api/panic-wipe", { method: "POST", body: JSON.stringify({ shred_vault: shredVault }) });
     TOKEN = r.token;
-    refs = [];
-    historyItems = { t2i: [], edit: [] };
-    if (shredVault) vaultThumbs.clear();
-    renderThumbs();
-    clearResult("t2i");
-    clearResult("edit");
-    renderHistory("t2i");
-    renderHistory("edit");
-    $("t2iPrompt").value = "";
-    $("editPrompt").value = "";
+    wipeClientMemory();
     toast(shredVault
       ? t("toast.panic_done_vault", { count: r.vault_shredded })
       : t("toast.panic_done_ram"));
     refreshStatus();
   } catch (e) { toast(e.message, true); }
 }
+
+window.addEventListener("pagehide", wipeClientMemory);
+window.addEventListener("beforeunload", wipeClientMemory);
 
 function renderStatus(s) {
   const h = s.hardware;
@@ -693,13 +706,13 @@ function wire() {
     if (!$("onbLicense").checked) { toast(t("models.license_accept"), true); return; }
     await updateSetting({ license_accepted: true });
     await api("/api/downloads", { method: "POST", body: JSON.stringify({ action: "start_all" }) });
-    localStorage.setItem("qwen21_onboarded", "1");
+    try { localStorage.setItem("qwen21_onboarded", "1"); } catch {}
     $("onboardingModal").classList.add("hidden");
     toast(t("toast.downloads_started"));
     refreshStatus();
   };
   $("onbSkip").onclick = () => {
-    localStorage.setItem("qwen21_onboarded", "1");
+    try { localStorage.setItem("qwen21_onboarded", "1"); } catch {}
     $("onboardingModal").classList.add("hidden");
   };
 
@@ -739,7 +752,9 @@ function wire() {
       refreshEmptyPlaceholders();
       renderStatus(STATUS);
     }
-    if (!STATUS?.settings?.license_accepted && localStorage.getItem("qwen21_onboarded") !== "1") {
+    let onboarded = false;
+    try { onboarded = localStorage.getItem("qwen21_onboarded") === "1"; } catch {}
+    if (!STATUS?.settings?.license_accepted && !onboarded) {
       $("onboardingModal").classList.remove("hidden");
     }
   } catch (e) { toast(t("toast.init_error", { msg: e.message }), true); }

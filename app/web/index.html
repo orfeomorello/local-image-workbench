@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
   <title data-i18n="app.title">Local Image Workbench · Offline</title>
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -34,10 +37,10 @@
         <div class="card controls">
           <h2 data-i18n="t2i.heading">Generation</h2>
           <label><span data-i18n="t2i.prompt">Prompt</span>
-            <textarea id="t2iPrompt" rows="5" data-i18n-placeholder="t2i.prompt_ph" placeholder="Describe the image…"></textarea>
+            <textarea id="t2iPrompt" rows="5" autocomplete="off" spellcheck="false" data-i18n-placeholder="t2i.prompt_ph" placeholder="Describe the image…"></textarea>
           </label>
           <label><span data-i18n="t2i.neg_prompt">Negative prompt</span> <span class="hint" data-i18n="t2i.optional">optional</span>
-            <input id="t2iNeg" type="text" data-i18n-placeholder="t2i.neg_ph" placeholder="Elements to avoid">
+            <input id="t2iNeg" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="t2i.neg_ph" placeholder="Elements to avoid">
           </label>
           <div class="row">
             <label><span data-i18n="t2i.model">Model</span>
@@ -149,7 +152,7 @@
             </div>
           </div>
           <label><span data-i18n="edit.instruction">Edit instruction</span>
-            <textarea id="editPrompt" rows="5" data-i18n-placeholder="edit.instruction_ph" placeholder="E.g. Replace text 'ABC' with 'Qwen 2.1' keeping the same font…"></textarea>
+            <textarea id="editPrompt" rows="5" autocomplete="off" spellcheck="false" data-i18n-placeholder="edit.instruction_ph" placeholder="E.g. Replace text 'ABC' with 'Qwen 2.1' keeping the same font…"></textarea>
           </label>
           <div class="row">
             <label><span data-i18n="t2i.model">Model</span>

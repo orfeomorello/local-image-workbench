@@ -48,9 +48,9 @@ python setup.py --airgap            # offline mode: verify local files only
 .\run.bat
 ```
 
-Open **http://127.0.0.1:8369/** in your browser (loopback-only with an in-memory session token).
+`run.bat` automatically opens **http://127.0.0.1:8369/** in an **incognito / private browser window** (loopback-only with an in-memory session token), sends strict `Cache-Control: no-store` / `Pragma: no-cache` headers + `Clear-Site-Data` on Session/Panic Wipe, disables prompt autocomplete/spellcheck, and wipes client DOM memory on tab close (`pagehide`).
 
-Optional environment variables: `QWEN21_AIRGAP=1` (disables all downloads), `QWEN21_PORT`, `QWEN21_SDCPP_PORT`.
+Optional flags & environment variables: `.\run.bat --no-browser` or `QWEN21_NO_BROWSER=1` (disables auto-open), `QWEN21_AIRGAP=1` (disables all downloads), `QWEN21_PORT`, `QWEN21_SDCPP_PORT`.
 
 ---
 

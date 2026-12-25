@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import secrets
+import shutil
+import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -168,6 +172,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0, private")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
+        self.send_header("Vary", "*")
         if include_csp:
             self.send_header(
                 "Content-Security-Policy",
@@ -175,13 +183,15 @@ class Handler(BaseHTTPRequestHandler):
                 "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
             )
 
-    def _json(self, obj: dict, code: int = 200) -> None:
+    def _json(self, obj: dict, code: int = 200, extra_headers: dict[str, str] | None = None) -> None:
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self._security_headers(include_csp=False)
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -220,7 +230,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self._security_headers(include_csp=True)
         self.end_headers()
         self.wfile.write(body)
@@ -318,7 +327,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/panic-wipe":
             try:
                 token, shredded = panic_wipe(bool(data.get("shred_vault", False)))
-                self._json({"ok": True, "token": token, "vault_shredded": shredded})
+                self._json(
+                    {"ok": True, "token": token, "vault_shredded": shredded},
+                    extra_headers={"Clear-Site-Data": '"cache", "storage"'},
+                )
             except Exception as e:
                 self._json({"error": str(e)}, 500)
             return
@@ -504,7 +516,149 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": "not found"}, 404)
 
 
+def _find_incognito_browser_cmd(url: str) -> tuple[str, list[str]] | None:
+    """Trova un browser installato e restituisce il comando per aprirlo in modalità privata/incognito."""
+    if os.name == "nt":
+        prog_id = ""
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice",
+            ) as k:
+                prog_id, _ = winreg.QueryValueEx(k, "ProgId")
+        except (ImportError, OSError):
+            pass
+
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        lad = os.environ.get("LOCALAPPDATA", "")
+
+        specs: list[tuple[str, str, list[str | None]]] = [
+            (
+                "chrome",
+                "--incognito",
+                [
+                    shutil.which("chrome"),
+                    os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+                    os.path.join(lad, "Google", "Chrome", "Application", "chrome.exe") if lad else None,
+                ],
+            ),
+            (
+                "edge",
+                "--inprivate",
+                [
+                    shutil.which("msedge"),
+                    os.path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+                    os.path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+                ],
+            ),
+            (
+                "brave",
+                "--incognito",
+                [
+                    shutil.which("brave"),
+                    os.path.join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+                    os.path.join(lad, "BraveSoftware", "Brave-Browser", "Application", "brave.exe") if lad else None,
+                ],
+            ),
+            (
+                "firefox",
+                "-private-window",
+                [
+                    shutil.which("firefox"),
+                    os.path.join(pf, "Mozilla Firefox", "firefox.exe"),
+                    os.path.join(pf86, "Mozilla Firefox", "firefox.exe"),
+                ],
+            ),
+            (
+                "opera",
+                "--private",
+                [
+                    os.path.join(lad, "Programs", "Opera", "opera.exe") if lad else None,
+                    os.path.join(lad, "Programs", "Opera GX", "opera.exe") if lad else None,
+                ],
+            ),
+        ]
+
+        preferred = None
+        pid_low = prog_id.lower()
+        if "chrome" in pid_low:
+            preferred = "chrome"
+        elif "edge" in pid_low:
+            preferred = "edge"
+        elif "brave" in pid_low:
+            preferred = "brave"
+        elif "firefox" in pid_low:
+            preferred = "firefox"
+        elif "opera" in pid_low:
+            preferred = "opera"
+
+        if preferred:
+            specs.sort(key=lambda item: 0 if item[0] == preferred else 1)
+
+        for name, flag, candidates in specs:
+            for cand in candidates:
+                if cand and os.path.isfile(cand):
+                    return name, [cand, flag, url]
+        return None
+
+    if sys.platform == "darwin":
+        mac_specs = [
+            ("chrome", "--incognito", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            ("brave", "--incognito", "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+            ("edge", "--inprivate", "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+            ("firefox", "-private-window", "/Applications/Firefox.app/Contents/MacOS/firefox"),
+        ]
+        for name, flag, exe in mac_specs:
+            if os.path.isfile(exe):
+                return name, [exe, flag, url]
+        return None
+
+    posix_specs = [
+        ("chrome", "--incognito", ["google-chrome", "chromium", "chromium-browser", "brave-browser"]),
+        ("edge", "--inprivate", ["microsoft-edge"]),
+        ("firefox", "-private-window", ["firefox"]),
+    ]
+    for name, flag, bins in posix_specs:
+        for b in bins:
+            exe = shutil.which(b)
+            if exe:
+                return name, [exe, flag, url]
+    return None
+
+
+def _open_incognito_browser(url: str) -> None:
+    """Apre l'URL esclusivamente in una finestra privata/incognito; non usa mai la sessione normale."""
+    found = _find_incognito_browser_cmd(url)
+    if not found:
+        print(
+            f"[Privacy] Nessun browser compatibile trovato per l'apertura automatica in incognito. "
+            f"Apri manualmente in finestra privata/incognito: {url}",
+            flush=True,
+        )
+        return
+    name, cmd = found
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        print(f"[Privacy] UI aperta in finestra privata/incognito ({name}): {url}", flush=True)
+    except Exception as e:
+        print(
+            f"[Privacy] Impossibile avviare {name} in incognito ({e}). "
+            f"Apri manualmente in finestra privata/incognito: {url}",
+            flush=True,
+        )
+
+
 def main() -> None:
+    args = sys.argv[1:]
+    no_browser = "--no-browser" in args or os.environ.get("QWEN21_NO_BROWSER") == "1"
+    open_incognito = (
+        "--open-incognito" in args or os.environ.get("QWEN21_OPEN_BROWSER", "").lower() in ("1", "incognito")
+    ) and not no_browser
+
     ensure_links()
     vault.restore_timers()
     s = BACKEND.settings
@@ -514,8 +668,13 @@ def main() -> None:
                 start_download(mid)
     BACKEND.start()
     srv = ThreadingHTTPServer((HOST_IP, HOST_PORT), Handler)
-    print(f"Local Image Workbench: http://{HOST_IP}:{HOST_PORT}/  "
+    url = f"http://{HOST_IP}:{HOST_PORT}/"
+    print(f"Local Image Workbench: {url}  "
           f"(Zero-Trace, Airgap={AIRGAP}, Isolamento={BACKEND.isolation_method})", flush=True)
+    if open_incognito:
+        t = threading.Timer(0.5, _open_incognito_browser, args=(url,))
+        t.daemon = True
+        t.start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
