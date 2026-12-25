@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import abc
+import atexit
+import ctypes
 import json
 import os
 import secrets
+import socket
 import subprocess
 import tempfile
 import threading
@@ -42,12 +45,134 @@ class InferenceBackend(abc.ABC):
     def cancel(self, job_id: str) -> dict: ...
 
 
+def _pick_free_port(preferred: int) -> int:
+    """Restituisce `preferred` se libera su HOST_IP, altrimenti una porta effimera libera."""
+    try:
+        with socket.create_connection((HOST_IP, preferred), timeout=0.2):
+            occupied = True
+    except OSError:
+        occupied = False
+
+    if not occupied:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                s.bind((HOST_IP, preferred))
+            return preferred
+        except OSError:
+            pass
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind((HOST_IP, 0))
+        return int(s.getsockname()[1])
+
+
+def _attach_kill_on_close_job(proc) -> int | None:
+    """Su Windows associa `proc` a un Job Object con JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE."""
+    if os.name != "nt":
+        return None
+    proc_handle = getattr(proc, "_handle", None)
+    if proc_handle is None:
+        return None
+    job_handle = None
+    try:
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_uint64),
+                ("WriteOperationCount", ctypes.c_uint64),
+                ("OtherOperationCount", ctypes.c_uint64),
+                ("ReadTransferCount", ctypes.c_uint64),
+                ("WriteTransferCount", ctypes.c_uint64),
+                ("OtherTransferCount", ctypes.c_uint64),
+            ]
+
+        class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD
+        ]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        job_handle = kernel32.CreateJobObjectW(None, None)
+        if not job_handle:
+            return None
+
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        ok = kernel32.SetInformationJobObject(
+            job_handle, 9, ctypes.byref(info), ctypes.sizeof(info)
+        )
+        if not ok:
+            kernel32.CloseHandle(job_handle)
+            return None
+
+        if not kernel32.AssignProcessToJobObject(job_handle, wintypes.HANDLE(int(proc_handle))):
+            kernel32.CloseHandle(job_handle)
+            return None
+        return int(job_handle)
+    except Exception:
+        if job_handle:
+            try:
+                ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(job_handle)
+            except Exception:
+                pass
+        return None
+
+
+def _close_job_handle(handle: int | None) -> None:
+    if os.name != "nt" or not handle:
+        return
+    try:
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.CloseHandle(wintypes.HANDLE(int(handle)))
+    except Exception:
+        pass
+
+
 class SdServerBackend(InferenceBackend):
     """Core C++ stable-diffusion.cpp (sd-server) su loopback, con API nativa /sdcpp/v1."""
 
     def __init__(self, port: int = SDCPP_PORT, settings: dict | None = None):
         self.port = port
-        self.base = f"http://{HOST_IP}:{port}"
+        self.active_port = port
         self.settings = settings or load_settings()
         self.proc = None
         self.isolation_method = "none"
@@ -56,6 +181,12 @@ class SdServerBackend(InferenceBackend):
         self._api_key = ""
         self._key_file: Path | None = None
         self._log_file = None
+        self._job_handle: int | None = None
+        atexit.register(self.stop)
+
+    @property
+    def base(self) -> str:
+        return f"http://{HOST_IP}:{self.active_port}"
 
     def update_settings(self, settings: dict) -> bool:
         """Aggiorna le impostazioni; riavvia il core se richiesto."""
@@ -85,10 +216,18 @@ class SdServerBackend(InferenceBackend):
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", errors="replace")
+            msg = detail[:400]
             try:
-                return json.loads(detail)
+                parsed = json.loads(detail)
+                if isinstance(parsed, dict):
+                    err = parsed.get("error")
+                    if isinstance(err, dict):
+                        msg = str(err.get("message") or detail[:400])
+                    elif err:
+                        msg = str(err)
             except json.JSONDecodeError:
-                raise RuntimeError(f"sd-server HTTP {e.code}: {detail[:400]}") from None
+                pass
+            raise RuntimeError(f"sd-server HTTP {e.code}: {msg}") from None
         except urllib.error.URLError as e:
             raise RuntimeError(f"sd-server non raggiungibile: {e.reason}") from None
         except (ConnectionResetError, BrokenPipeError, OSError) as e:
@@ -119,6 +258,14 @@ class SdServerBackend(InferenceBackend):
             except OSError:
                 pass
 
+            mode = self.settings.get("isolation", "off")
+            self.active_port = self.port if mode == "container" else _pick_free_port(self.port)
+            if self.active_port != self.port:
+                print(
+                    f"[sd-server] Porta {self.port} occupata: avvio core su {HOST_IP}:{self.active_port}",
+                    flush=True,
+                )
+
             dit = model_path(MODEL_CATALOG["dit_turbo"])
             llm = model_path(MODEL_CATALOG["text_encoder"])
             vae_path = model_path(MODEL_CATALOG["vae"])
@@ -126,7 +273,7 @@ class SdServerBackend(InferenceBackend):
                 str(exe),
                 "--model-dir", str(ROOT / "models"),
                 "--listen-ip", HOST_IP,
-                "--listen-port", str(self.port),
+                "--listen-port", str(self.active_port),
                 "--api-key-file", str(self._key_file),
                 "--weight-residency-ttl", "0",
                 "--no-media-view",
@@ -165,7 +312,6 @@ class SdServerBackend(InferenceBackend):
 
             LOGS.mkdir(parents=True, exist_ok=True)
             self._log_file = open(LOGS / "sd-server.log", "ab")
-            mode = self.settings.get("isolation", "off")
             def launch_plain(note: str):
                 self.isolation_method = "off"
                 self.isolation_note = note
@@ -199,6 +345,8 @@ class SdServerBackend(InferenceBackend):
                 self.stop()
                 raise
 
+            self._job_handle = _attach_kill_on_close_job(self.proc)
+
             deadline = time.time() + 90
             while time.time() < deadline:
                 if self.proc.poll() is not None:
@@ -211,7 +359,7 @@ class SdServerBackend(InferenceBackend):
             raise RuntimeError("Timeout avvio sd-server")
 
     def healthy(self) -> bool:
-        if not self._api_key:
+        if self.proc is None or self.proc.poll() is not None or not self._api_key:
             return False
         try:
             self._request("GET", "/sdcpp/v1/capabilities", timeout=2)
@@ -232,6 +380,8 @@ class SdServerBackend(InferenceBackend):
                 except Exception:
                     pass
             self.proc = None
+            _close_job_handle(self._job_handle)
+            self._job_handle = None
             if self._log_file:
                 self._log_file.close()
                 self._log_file = None

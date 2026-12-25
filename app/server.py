@@ -8,10 +8,13 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -652,6 +655,15 @@ def _open_incognito_browser(url: str) -> None:
         )
 
 
+class LocalHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main() -> None:
     args = sys.argv[1:]
     no_browser = "--no-browser" in args or os.environ.get("QWEN21_NO_BROWSER") == "1"
@@ -659,16 +671,46 @@ def main() -> None:
         "--open-incognito" in args or os.environ.get("QWEN21_OPEN_BROWSER", "").lower() in ("1", "incognito")
     ) and not no_browser
 
-    ensure_links()
-    vault.restore_timers()
-    s = BACKEND.settings
-    if s.get("auto_download") and s.get("license_accepted") and not AIRGAP:
-        for mid in ("dit_turbo", "text_encoder", "vae"):
-            if missing([mid]):
-                start_download(mid)
-    BACKEND.start()
-    srv = ThreadingHTTPServer((HOST_IP, HOST_PORT), Handler)
     url = f"http://{HOST_IP}:{HOST_PORT}/"
+    try:
+        srv = LocalHTTPServer((HOST_IP, HOST_PORT), Handler)
+    except OSError as e:
+        already_running = False
+        try:
+            with urllib.request.urlopen(f"{url}api/session", timeout=1.5) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                already_running = isinstance(data, dict) and "token" in data
+        except Exception:
+            pass
+        if already_running:
+            print(
+                f"Local Image Workbench e' gia' in esecuzione su {url} "
+                "(chiudi la finestra/processo precedente per riavviarlo con la versione aggiornata).",
+                flush=True,
+            )
+            if open_incognito:
+                _open_incognito_browser(url)
+            return
+        print(
+            f"Impossibile avviare il server su {HOST_IP}:{HOST_PORT} ({e}). "
+            "Chiudi il processo che occupa la porta oppure imposta QWEN21_PORT=8370.",
+            flush=True,
+        )
+        sys.exit(1)
+
+    try:
+        ensure_links()
+        vault.restore_timers()
+        s = BACKEND.settings
+        if s.get("auto_download") and s.get("license_accepted") and not AIRGAP:
+            for mid in ("dit_turbo", "text_encoder", "vae"):
+                if missing([mid]):
+                    start_download(mid)
+        BACKEND.start()
+    except Exception:
+        srv.server_close()
+        raise
+
     print(f"Local Image Workbench: {url}  "
           f"(Zero-Trace, Airgap={AIRGAP}, Isolamento={BACKEND.isolation_method})", flush=True)
     if open_incognito:
