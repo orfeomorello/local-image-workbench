@@ -264,7 +264,7 @@ class SdServerBackend(InferenceBackend):
             self.active_port = self.port if mode == "container" else _pick_free_port(self.port)
             if self.active_port != self.port:
                 print(
-                    f"[sd-server] Porta {self.port} occupata: avvio core su {HOST_IP}:{self.active_port}",
+                    f"[sd-server] Port {self.port} is busy: starting core on {HOST_IP}:{self.active_port}",
                     flush=True,
                 )
 

@@ -643,19 +643,19 @@ def _open_incognito_browser(url: str) -> None:
     found = _find_incognito_browser_cmd(url)
     if not found:
         print(
-            f"[Privacy] Nessun browser compatibile trovato per l'apertura automatica in incognito. "
-            f"Apri manualmente in finestra privata/incognito: {url}",
+            f"[Privacy] No supported browser found for automatic private/incognito launch. "
+            f"Please open manually in a private/incognito window: {url}",
             flush=True,
         )
         return
     name, cmd = found
     try:
         subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-        print(f"[Privacy] UI aperta in finestra privata/incognito ({name}): {url}", flush=True)
+        print(f"[Privacy] Opened UI in private/incognito window ({name}): {url}", flush=True)
     except Exception as e:
         print(
-            f"[Privacy] Impossibile avviare {name} in incognito ({e}). "
-            f"Apri manualmente in finestra privata/incognito: {url}",
+            f"[Privacy] Could not launch {name} in private/incognito mode ({e}). "
+            f"Please open manually in a private/incognito window: {url}",
             flush=True,
         )
 
@@ -822,7 +822,7 @@ def _cleanup_previous_instances() -> list[int]:
             elevated_pids.add(pid)
 
     if closed:
-        print(f"[Startup] Chiusi processi precedenti: {', '.join(closed)}", flush=True)
+        print(f"[Startup] Closed previous instances: {', '.join(closed)}", flush=True)
         deadline = time.time() + 2.5
         while time.time() < deadline:
             if not _is_port_listening(HOST_PORT) and not _is_port_listening(SDCPP_PORT):
@@ -864,24 +864,24 @@ def main() -> None:
         if blocked_elevated or (already_running and replace_existing):
             pids_txt = f" (PID: {', '.join(map(str, blocked_elevated))})" if blocked_elevated else ""
             print(
-                f"Un'istanza precedente di Local Image Workbench occupa ancora la porta {HOST_PORT}{pids_txt} "
-                "(probabilmente avviata come Amministratore). Chiudi quella finestra o esegui "
-                "'taskkill /F /IM sd-server.exe /IM python.exe' da Amministratore.",
+                f"A previous Local Image Workbench instance is still holding port {HOST_PORT}{pids_txt} "
+                "(likely started as Administrator). Close that window or run "
+                "'taskkill /F /IM sd-server.exe /IM python.exe' as Administrator.",
                 flush=True,
             )
             sys.exit(1)
         if already_running:
             print(
-                f"Local Image Workbench e' gia' in esecuzione su {url} "
-                "(chiudi la finestra/processo precedente per riavviarlo con la versione aggiornata).",
+                f"Local Image Workbench is already running at {url} "
+                "(close the previous window/process to restart with an updated build).",
                 flush=True,
             )
             if open_incognito:
                 _open_incognito_browser(url)
             return
         print(
-            f"Impossibile avviare il server su {HOST_IP}:{HOST_PORT} ({e}). "
-            "Chiudi il processo che occupa la porta oppure imposta QWEN21_PORT=8370.",
+            f"Unable to start server on {HOST_IP}:{HOST_PORT} ({e}). "
+            "Close the process using this port or set QWEN21_PORT=8370.",
             flush=True,
         )
         sys.exit(1)
@@ -922,7 +922,7 @@ def main() -> None:
         raise
 
     print(f"Local Image Workbench: {url}  "
-          f"(Zero-Trace, Airgap={AIRGAP}, Isolamento={BACKEND.isolation_method})", flush=True)
+          f"(Zero-Trace, Airgap={AIRGAP}, Isolation={BACKEND.isolation_method})", flush=True)
     if open_incognito:
         t = threading.Timer(0.5, _open_incognito_browser, args=(url,))
         t.daemon = True
@@ -932,7 +932,7 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        print("\n[Shutdown] Arresto in corso (pulizia RAM e chiusura core C++)...", flush=True)
+        print("\n[Shutdown] Stopping (wiping RAM buffers and terminating C++ core)...", flush=True)
         with STATE_LOCK:
             for job in JOBS.values():
                 _wipe_job(job)
