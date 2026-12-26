@@ -81,6 +81,7 @@ function clearResult(kind) {
   canvas._b64 = null;
   activeMeta[kind] = null;
   $(`${kind}Meta`).textContent = "";
+  $(`${kind}ContinueEdit`).classList.add("hidden");
   $(`${kind}ReuseSeed`).classList.add("hidden");
   $(`${kind}Download`).classList.add("hidden");
   $(`${kind}Clear`).classList.add("hidden");
@@ -126,6 +127,7 @@ function attachImage(kind, b64, elapsed, meta = null, pushHistory = true) {
     if (historyItems[kind].length > 6) historyItems[kind].length = 6;
   }
   activeMeta[kind] = info;
+  $(`${kind}ContinueEdit`).classList.remove("hidden");
   $(`${kind}Download`).classList.remove("hidden");
   $(`${kind}Clear`).classList.remove("hidden");
   $(`${kind}VaultBox`).classList.remove("hidden");
@@ -652,13 +654,47 @@ async function updateSetting(payload) {
   } catch (e) { toast(e.message, true); }
 }
 
+function switchTab(tabName) {
+  document.querySelectorAll(".tab").forEach((x) => {
+    x.classList.toggle("active", x.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".panel").forEach((x) => {
+    x.classList.toggle("active", x.id === `tab-${tabName}`);
+  });
+}
+
+function sendResultToEditor(kind) {
+  const b64 = $(`${kind}Canvas`)?._b64;
+  if (!b64) return;
+  const info = activeMeta[kind];
+  refs = [{ data: imgSrc(b64), name: `${kind}_result.png` }];
+  $("maskEnable").checked = false;
+  $("maskControls").classList.add("hidden");
+  clearMaskCanvas();
+  renderThumbs();
+  if (info && info.w && info.h) {
+    const sizeVal = `${info.w}x${info.h}`;
+    const sel = $("editSize");
+    if (sel && Array.from(sel.options).some((o) => o.value === sizeVal)) {
+      sel.value = sizeVal;
+    }
+  }
+  if (kind !== "edit") {
+    switchTab("edit");
+  }
+  const promptEl = $("editPrompt");
+  if (promptEl) {
+    promptEl.focus();
+    promptEl.select();
+    promptEl.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  toast(t(kind === "edit" ? "toast.continue_editing" : "toast.sent_to_editor"));
+}
+
 function wire() {
   document.querySelectorAll(".tab").forEach((tab) => {
     tab.onclick = () => {
-      document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
-      document.querySelectorAll(".panel").forEach((x) => x.classList.remove("active"));
-      tab.classList.add("active");
-      $(`tab-${tab.dataset.tab}`).classList.add("active");
+      switchTab(tab.dataset.tab);
       refreshStatus();
     };
   });
@@ -707,6 +743,7 @@ function wire() {
     $(`${k}Vault`).onclick = () => saveToVault(k);
     $(`${k}DiskBtn`).onclick = () => saveToDisk(k);
     $(`${k}DiskSave`).onclick = () => confirmDiskSave(k);
+    $(`${k}ContinueEdit`).onclick = () => sendResultToEditor(k);
     $(`${k}ReuseSeed`).onclick = () => {
       const seed = activeMeta[k]?.seed;
       if (typeof seed === "number" && seed >= 0) {

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -55,9 +54,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,9 +76,12 @@ fun EditorTab(
     stageStartMs: Long = 0L,
     usePrivacyKeyboard: Boolean = false,
     reusedSeedEvent: Pair<Long, Int>? = null,
+    pendingEditBitmapEvent: Pair<Bitmap, Int>? = null,
+    onConsumePendingEdit: () -> Unit = {},
     onOpenModels: () -> Unit = {},
     onSelectHistory: (SessionItem) -> Unit = {},
     onReuseSeed: (Long) -> Unit = {},
+    onContinueEdit: () -> Unit = {},
     onGenerate: (InferenceRequest) -> Unit,
     onCancel: () -> Unit,
     onClearRam: () -> Unit,
@@ -127,6 +126,22 @@ fun EditorTab(
 
     LaunchedEffect(reusedSeedEvent) {
         if (reusedSeedEvent != null) seedText = reusedSeedEvent.first.toString()
+    }
+
+    LaunchedEffect(pendingEditBitmapEvent) {
+        val event = pendingEditBitmapEvent ?: return@LaunchedEffect
+        val bmp = event.first
+        if (!bmp.isRecycled) {
+            refs.forEach { it.wipe() }
+            refs.clear()
+            refs.add(RefImage(bmp))
+            maskStrokes = emptyList()
+            instruction = ""
+            val (mw, mh) = matchAspectRatio(bmp.width, bmp.height, maxOf(profile.resolution, minOf(bmp.width, bmp.height)))
+            preset = RESOLUTION_PRESETS.firstOrNull { it.width == bmp.width && it.height == bmp.height }
+                ?: ResolutionPreset("$mw × $mh", mw, mh)
+        }
+        onConsumePendingEdit()
     }
 
     val picker = rememberLauncherForActivityResult(
@@ -509,6 +524,8 @@ fun EditorTab(
             history = history,
             onSelectHistory = onSelectHistory,
             onReuseSeed = onReuseSeed,
+            continueEditLabel = stringResource(R.string.continue_editing_button),
+            onContinueEdit = onContinueEdit,
             onCancel = onCancel,
             onClearRam = onClearRam,
             onSaveVault = onSaveVault,
@@ -517,23 +534,11 @@ fun EditorTab(
     }
 
     inspectingRef?.let { ref ->
-        Dialog(
-            onDismissRequest = { inspectingRef = null },
-            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        ) {
-            Card(shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${ref.width} × ${ref.height}", style = MaterialTheme.typography.labelMedium)
-                    Image(
-                        bitmap = ref.bitmap.asImageBitmap(),
-                        contentDescription = stringResource(R.string.edit_heading),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                    )
-                    TextButton(onClick = { inspectingRef = null }) { Text(stringResource(R.string.privacy_close)) }
-                }
-            }
-        }
+        ZoomableImageDialog(
+            bitmap = ref.bitmap,
+            title = "${ref.width} × ${ref.height} · ${stringResource(R.string.zoom_viewer_ram_note)}",
+            onDismiss = { inspectingRef = null },
+        )
     }
 
     if (showMaskDialog && refs.isNotEmpty()) {

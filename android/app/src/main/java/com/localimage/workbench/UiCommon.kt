@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -221,6 +222,8 @@ fun ResultSection(
     history: List<SessionItem> = emptyList(),
     onSelectHistory: (SessionItem) -> Unit = {},
     onReuseSeed: (Long) -> Unit = {},
+    continueEditLabel: String? = null,
+    onContinueEdit: (() -> Unit)? = null,
     onCancel: () -> Unit,
     onClearRam: () -> Unit,
     onSaveVault: (ttlSeconds: Long) -> Unit,
@@ -360,6 +363,16 @@ fun ResultSection(
                             ) {
                                 Text(stringResource(R.string.reuse_seed_button))
                             }
+                        }
+                    }
+                    if (continueEditLabel != null && onContinueEdit != null) {
+                        FilledTonalButton(
+                            onClick = onContinueEdit,
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("  $continueEditLabel")
                         }
                     }
                     Row(

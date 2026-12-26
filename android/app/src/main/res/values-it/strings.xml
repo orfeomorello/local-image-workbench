@@ -314,4 +314,8 @@
     <string name="zoom_tap_hint">Tocca per ingrandire</string>
     <string name="zoom_reset">Reset</string>
     <string name="zoom_viewer_ram_note">Solo RAM · pizzica o usa −/+</string>
+    <string name="edit_this_image_button">Modifica questa</string>
+    <string name="continue_editing_button">Continua modifica</string>
+    <string name="sent_to_editor_status">Immagine caricata nell\'Editor (solo RAM) — pronta per la modifica.</string>
+    <string name="continue_editing_status">Immagine modificata impostata come nuova base (solo RAM) — pronta per la prossima modifica.</string>
 </resources>

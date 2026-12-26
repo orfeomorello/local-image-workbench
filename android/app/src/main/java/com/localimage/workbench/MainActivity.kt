@@ -3,6 +3,7 @@ package com.localimage.workbench
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -61,6 +62,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +78,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.security.SecureRandom
 import java.util.UUID
 
@@ -160,6 +163,8 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
     val vault = remember { Vault(ctx) }
     val keyboardController = remember { PrivacyKeyboardController() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val scrollState = rememberScrollState()
+    val uiScope = rememberCoroutineScope()
 
     var profile by remember { mutableStateOf(initialProfile) }
     var bannerText by remember { mutableStateOf(initialNotice) }
@@ -173,6 +178,8 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
     var activeItem by remember { mutableStateOf<SessionItem?>(null) }
     var reusedSeedEvent by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     var seedSeq by remember { mutableIntStateOf(0) }
+    var pendingEditBitmapEvent by remember { mutableStateOf<Pair<Bitmap, Int>?>(null) }
+    var editSeq by remember { mutableIntStateOf(0) }
     var tab by remember { mutableIntStateOf(0) }
     var resetKey by remember { mutableIntStateOf(0) }
     var vaultEntries by remember { mutableStateOf(vault.listEntries()) }
@@ -256,6 +263,8 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
         sessionHistory.forEach { wipeBitmap(it.bitmap) }
         sessionHistory.clear()
         activeItem = null
+        pendingEditBitmapEvent?.let { wipeBitmap(it.first) }
+        pendingEditBitmapEvent = null
     }
 
     fun clearActiveFromRam() {
@@ -470,6 +479,21 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
         showMessage(ctx.getString(R.string.seed_reused_status, seed), isError = false)
     }
 
+    fun continueEditingActive(fromEditor: Boolean) {
+        val bmp = activeItem?.bitmap ?: return
+        if (bmp.isRecycled) return
+        val copy = bmp.copy(Bitmap.Config.ARGB_8888, true) ?: return
+        pendingEditBitmapEvent?.let { wipeBitmap(it.first) }
+        editSeq++
+        pendingEditBitmapEvent = copy to editSeq
+        tab = 1
+        uiScope.launch { scrollState.animateScrollTo(0) }
+        showMessage(
+            ctx.getString(if (fromEditor) R.string.continue_editing_status else R.string.sent_to_editor_status),
+            isError = false,
+        )
+    }
+
     fun panicWipe(includeVault: Boolean) {
         keyboardController.dismiss()
         InferenceClient.panicWipe(ctx)
@@ -547,7 +571,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -630,6 +654,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                             onOpenModels = { tab = 2 },
                             onSelectHistory = { activeItem = it },
                             onReuseSeed = ::reuseSeed,
+                            onContinueEdit = { continueEditingActive(fromEditor = false) },
                             onGenerate = ::launchInference,
                             onCancel = ::cancelInference,
                             onClearRam = {
@@ -653,9 +678,12 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                             stageStartMs = stageStartMs,
                             usePrivacyKeyboard = privacyKeyboard,
                             reusedSeedEvent = reusedSeedEvent,
+                            pendingEditBitmapEvent = pendingEditBitmapEvent,
+                            onConsumePendingEdit = { pendingEditBitmapEvent = null },
                             onOpenModels = { tab = 2 },
                             onSelectHistory = { activeItem = it },
                             onReuseSeed = ::reuseSeed,
+                            onContinueEdit = { continueEditingActive(fromEditor = true) },
                             onGenerate = ::launchInference,
                             onCancel = ::cancelInference,
                             onClearRam = {
