@@ -48,6 +48,31 @@ class Settings(context: Context) {
         get() = prefs.getLong(KEY_LAST_LMKD_CHECK, 0L)
         set(v) = prefs.edit().putLong(KEY_LAST_LMKD_CHECK, v).apply()
 
+    /** Modalita' sicura CPU: salta GPU Vulkan/Hexagon (meno picchi RAM e massima stabilita'). */
+    var forceCpuFallback: Boolean
+        get() = prefs.getBoolean(KEY_FORCE_CPU, false)
+        set(v) = prefs.edit().putBoolean(KEY_FORCE_CPU, v).apply()
+
+    /** Versione schema del profilo hardware salvato (per pulire override obsoleti). */
+    var profileSchemaVersion: Int
+        get() = prefs.getInt(KEY_PROFILE_SCHEMA, 0)
+        set(v) = prefs.edit().putInt(KEY_PROFILE_SCHEMA, v).apply()
+
+    /**
+     * Aggiorna lo schema del profilo hardware al primo avvio dopo un upgrade:
+     * pulisce eventuali override bloccati da versioni precedenti e azzera lo storico lmkd pregresso.
+     */
+    fun migrateIfNeeded(now: Long = System.currentTimeMillis()): Boolean {
+        if (profileSchemaVersion < CURRENT_PROFILE_SCHEMA) {
+            val hadOverride = profileOverride != null
+            profileOverride = null
+            lastLmkdCheck = now
+            profileSchemaVersion = CURRENT_PROFILE_SCHEMA
+            return hadOverride
+        }
+        return false
+    }
+
     /** Tastiera privata integrata: bypassa completamente la tastiera di sistema/terze parti. */
     var privacyKeyboard: Boolean
         get() = prefs.getBoolean(KEY_PRIVACY_KEYBOARD, false)
@@ -74,6 +99,9 @@ class Settings(context: Context) {
         const val KEY_VAULT_TTL = "vault_default_ttl"
         const val KEY_PROFILE_OVERRIDE = "profile_override"
         const val KEY_LAST_LMKD_CHECK = "last_lmkd_check"
+        const val KEY_FORCE_CPU = "force_cpu_fallback"
+        const val KEY_PROFILE_SCHEMA = "profile_schema_version"
+        const val CURRENT_PROFILE_SCHEMA = 2
         const val KEY_PRIVACY_KEYBOARD = "privacy_keyboard"
         const val KEY_AUTO_WIPE_BG = "auto_wipe_bg"
         const val KEY_ONBOARDING_DONE = "onboarding_done"

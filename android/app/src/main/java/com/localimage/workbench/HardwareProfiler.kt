@@ -66,12 +66,39 @@ object HardwareProfiler {
 
     private const val GB = 1024L * 1024L * 1024L
 
+    /**
+     * Converte `totalMem` (che su Android esclude ~0.7-1.2 GB riservati a modem/GPU/TrustZone)
+     * nella classe nominale di RAM del dispositivo (es. 11.1 GB -> 12 GB, 7.3 GB -> 8 GB).
+     */
+    fun nominalRamGb(totalBytes: Long): Int {
+        val gib = totalBytes.toDouble() / GB.toDouble()
+        return when {
+            gib >= 21.0 -> 24
+            gib >= 14.2 -> 16
+            gib >= 10.2 -> 12
+            gib >= 6.5 -> 8
+            else -> gib.toInt().coerceAtLeast(0)
+        }
+    }
+
+    /**
+     * Calcola budget conservativi `(maxVramGib, maxRamGib)` in GiB per dispositivi Android UMA.
+     * Lascia sempre ~2.4 GiB liberi al sistema operativo per prevenire kill di lmkd.
+     */
+    fun memoryBudgetsGib(availMb: Long): Pair<Float, Float> {
+        val availGib = (availMb / 1024f).coerceAtLeast(0f)
+        val usable = (availGib - 2.4f).coerceAtLeast(1.2f)
+        val maxVramGib = (usable * 0.35f).coerceIn(0.85f, 2.50f)
+        val maxRamGib = (usable * 0.55f).coerceIn(1.10f, 4.00f)
+        return maxVramGib to maxRamGib
+    }
+
     /** Rilevamento reale del dispositivo. Applica l'eventuale override salvato dopo un OOM/lmkd. */
     fun detect(context: Context): HardwareProfile {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val mem = ActivityManager.MemoryInfo()
         am.getMemoryInfo(mem)
-        val ramGb = (mem.totalMem / GB).toInt()
+        val ramGb = nominalRamGb(mem.totalMem)
         val pm = context.packageManager
         val vulkan = pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
         val hexagon = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -242,9 +269,20 @@ data class BackendCandidate(val id: String, val badge: String, val detail: Strin
 
 /** Pianificatore puro della catena di acceleratori: NPU Hexagon HTP0 -> GPU Vulkan -> CPU. */
 object BackendChain {
-    fun plan(hexagonProbe: String, vulkanProbe: String, threads: Int): Pair<List<BackendCandidate>, List<String>> {
+    fun plan(
+        hexagonProbe: String,
+        vulkanProbe: String,
+        threads: Int,
+        forceCpu: Boolean = false,
+    ): Pair<List<BackendCandidate>, List<String>> {
         val candidates = ArrayList<BackendCandidate>(3)
         val notes = ArrayList<String>(2)
+
+        if (forceCpu) {
+            notes += "CPU safe mode"
+            candidates += BackendCandidate("cpu", "CPU · ${threads}T", "CPU ($threads threads)")
+            return candidates to notes
+        }
 
         if (hexagonProbe.startsWith("hexagon_ok|")) {
             val parts = hexagonProbe.split('|')

@@ -115,18 +115,25 @@ class MainActivity : FragmentActivity() {
         }
 
         val settings = Settings(this)
+        settings.migrateIfNeeded()
         var profile = HardwareProfiler.detect(this)
         var notice: String? = null
 
-        // Downgrade automatico se l'ultima esecuzione di :inference e' stata terminata per OOM (lmkd).
+        // Ripristino automatico se l'ultima esecuzione di :inference e' stata terminata per OOM (lmkd).
         if (ProcessHealth.consumeLmkdExit(this)) {
-            val down = HardwareProfiler.downgrade(profile)
-            if (down != null) {
-                profile = down
-                settings.profileOverride = down.overrideLabel
-                notice = getString(R.string.profile_downgraded_lmkd, down.name, down.resolution)
+            if (!settings.forceCpuFallback && profile.vulkan) {
+                settings.forceCpuFallback = true
+                notice = getString(R.string.lmkd_switched_cpu, "")
             } else {
-                notice = getString(R.string.lmkd_no_further_downgrade)
+                val down = HardwareProfiler.downgrade(profile)
+                if (down != null) {
+                    profile = down
+                    settings.profileOverride = down.overrideLabel
+                    notice = getString(R.string.profile_downgraded_lmkd, down.name, down.resolution)
+                } else {
+                    val snap = HardwareProfiler.currentRam(this)
+                    notice = getString(R.string.lmkd_no_further_downgrade_detail, snap.availMb / 1024f, "")
+                }
             }
         }
 
@@ -171,6 +178,9 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
     var vaultEntries by remember { mutableStateOf(vault.listEntries()) }
     var privacyKeyboard by remember { mutableStateOf(settings.privacyKeyboard) }
     var autoWipeBg by remember { mutableStateOf(settings.autoWipeBackground) }
+    var forceCpuFallback by remember { mutableStateOf(settings.forceCpuFallback) }
+    var lastLaunchMs by remember { mutableLongStateOf(0L) }
+    var lastActiveBackend by remember { mutableStateOf("") }
     var vaultUnlocked by remember { mutableStateOf(!settings.vaultBiometric) }
     var showPanicDialog by remember { mutableStateOf(false) }
     var panicIncludeVault by remember { mutableStateOf(false) }
@@ -178,17 +188,48 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
     var activeBackendBadge by remember {
         mutableStateOf(
             ctx.getString(
-                if (initialProfile.vulkan) R.string.backend_pending_vulkan else R.string.backend_pending_cpu
+                when {
+                    settings.forceCpuFallback -> R.string.backend_cpu_safe_badge
+                    initialProfile.vulkan -> R.string.backend_pending_vulkan
+                    else -> R.string.backend_pending_cpu
+                }
             )
         )
     }
     var activeBackendDetail by remember {
-        mutableStateOf(ctx.getString(R.string.backend_not_yet_probed))
+        mutableStateOf(
+            ctx.getString(
+                if (settings.forceCpuFallback) R.string.backend_cpu_safe_detail else R.string.backend_not_yet_probed
+            )
+        )
     }
 
     fun showMessage(msg: String, isError: Boolean = false) {
         bannerText = msg
         bannerIsError = isError
+    }
+
+    fun setForceCpu(enabled: Boolean) {
+        forceCpuFallback = enabled
+        settings.forceCpuFallback = enabled
+        if (enabled) {
+            activeBackendBadge = ctx.getString(R.string.backend_cpu_safe_badge)
+            activeBackendDetail = ctx.getString(R.string.backend_cpu_safe_detail)
+        } else {
+            activeBackendBadge = ctx.getString(
+                if (profile.vulkan) R.string.backend_pending_vulkan else R.string.backend_pending_cpu
+            )
+            activeBackendDetail = ctx.getString(R.string.backend_not_yet_probed)
+        }
+    }
+
+    fun resetAutoProfile() {
+        settings.profileOverride = null
+        profile = HardwareProfiler.detect(ctx)
+        showMessage(
+            ctx.getString(R.string.profile_reset_done, profile.name, profile.ramGb, profile.resolution),
+            isError = false,
+        )
     }
 
     LaunchedEffect(busy, tab) {
@@ -277,18 +318,24 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
         } else {
             request.seed
         }
-        val effectiveRequest = request.copy(seed = resolvedSeed)
+        val effectiveRequest = request.copy(seed = resolvedSeed, forceCpu = forceCpuFallback)
         activeItem = null
         currentStage = "probe"
-        stageStartMs = System.currentTimeMillis()
+        lastLaunchMs = System.currentTimeMillis()
+        lastActiveBackend = ""
+        stageStartMs = lastLaunchMs
         progress = InferenceProgress("probe", "", 0, 0)
         InferenceClient.run(
             context = ctx,
             request = effectiveRequest,
             onProgress = { p ->
+                if (p.stage == "probe" && p.detail.isNotBlank()) {
+                    lastActiveBackend = p.detail
+                }
                 if (p.stage == InferenceService.STAGE_BACKEND) {
                     activeBackendBadge = p.detail.substringBefore('|', p.detail)
                     activeBackendDetail = p.detail.substringAfter('|', p.detail)
+                    lastActiveBackend = activeBackendBadge
                 }
                 if (p.stage != currentStage) {
                     currentStage = p.stage
@@ -333,14 +380,45 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                 busy = false
                 progress = null
                 stageStartMs = 0L
-                val down = HardwareProfiler.downgrade(profile)
-                if (down != null) {
-                    profile = down
-                    settings.profileOverride = down.overrideLabel
-                    showMessage(ctx.getString(R.string.lmkd_downgraded, down.name, down.resolution), isError = true)
-                } else {
-                    showMessage(ctx.getString(R.string.lmkd_no_further_downgrade), isError = true)
-                }
+                val launchTs = lastLaunchMs
+                val wasGpu = !forceCpuFallback && (
+                    lastActiveBackend.contains("Vulkan", ignoreCase = true) ||
+                        lastActiveBackend.contains("Hexagon", ignoreCase = true) ||
+                        (lastActiveBackend.isBlank() && profile.vulkan)
+                    )
+                // Attende brevemente che ActivityManager registri l'ApplicationExitInfo reale.
+                mainHandler.postDelayed({
+                    val report = ProcessHealth.latestInferenceExit(ctx, launchTs)
+                    val freshRam = HardwareProfiler.currentRam(ctx)
+                    ram = freshRam
+                    settings.lastLmkdCheck = System.currentTimeMillis()
+                    val rssNote = if (report != null && report.rssMb > 0L) " · RSS ${report.rssMb} MB" else ""
+
+                    if (report != null && report.isNativeCrash && !report.isLowMemory) {
+                        val sig = report.signalName ?: report.description
+                        if (wasGpu) {
+                            setForceCpu(true)
+                            showMessage(ctx.getString(R.string.native_crash_switched_cpu, sig), isError = true)
+                        } else {
+                            showMessage(ctx.getString(R.string.native_crash_detail, sig), isError = true)
+                        }
+                    } else if (wasGpu) {
+                        setForceCpu(true)
+                        showMessage(ctx.getString(R.string.lmkd_switched_cpu, rssNote), isError = true)
+                    } else {
+                        val down = HardwareProfiler.downgrade(profile)
+                        if (down != null) {
+                            profile = down
+                            settings.profileOverride = down.overrideLabel
+                            showMessage(ctx.getString(R.string.lmkd_downgraded, down.name, down.resolution), isError = true)
+                        } else {
+                            showMessage(
+                                ctx.getString(R.string.lmkd_no_further_downgrade_detail, freshRam.availMb / 1024f, rssNote),
+                                isError = true,
+                            )
+                        }
+                    }
+                }, 350L)
             },
         )
     }
@@ -588,6 +666,10 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                     2 -> ModelsTab(
                         profile = profile,
                         settings = settings,
+                        ram = ram,
+                        forceCpu = forceCpuFallback,
+                        onForceCpuChange = ::setForceCpu,
+                        onResetProfile = ::resetAutoProfile,
                         activeBackendBadge = activeBackendBadge,
                         activeBackendDetail = activeBackendDetail,
                         onStatus = { showMessage(it, isError = false) },
@@ -603,6 +685,8 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                         onPrivacyKeyboardChange = { privacyKeyboard = it; settings.privacyKeyboard = it },
                         autoWipeBg = autoWipeBg,
                         onAutoWipeBgChange = { autoWipeBg = it; settings.autoWipeBackground = it },
+                        forceCpu = forceCpuFallback,
+                        onForceCpuChange = ::setForceCpu,
                         onReopenOnboarding = { onboardingDone = false },
                         onVaultChanged = ::refreshVault,
                         onPanicWipe = ::panicWipe,

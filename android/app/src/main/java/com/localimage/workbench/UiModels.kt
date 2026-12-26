@@ -76,6 +76,10 @@ private fun formatSize(bytes: Long): String {
 fun ModelsTab(
     profile: HardwareProfile,
     settings: Settings,
+    ram: RamSnapshot,
+    forceCpu: Boolean = false,
+    onForceCpuChange: (Boolean) -> Unit = {},
+    onResetProfile: () -> Unit = {},
     activeBackendBadge: String = "",
     activeBackendDetail: String = "",
     onStatus: (String) -> Unit,
@@ -94,10 +98,29 @@ fun ModelsTab(
     }
     val licenseUrl = "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE"
 
-    val turboIds = remember(profile) { ModelCatalog.turboIdsFor(profile) }
+    // Se l'utente su 12-16 GB ha gia' scaricato il lettore Q3 (es. da una versione precedente) e non Q4,
+    // lo teniamo nel pacchetto Turbo cosi' resta "Pronto" senza obbligarlo a scaricare altri 5 GB.
+    var preferExistingQ3 by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshKey, profile) {
+        withContext(Dispatchers.IO) {
+            val q4 = ModelCatalog.entry("text_encoder_q4")?.let { ModelCatalog.path(ctx, it) to it.size }
+            val q3 = ModelCatalog.entry("text_encoder_q3")?.let { ModelCatalog.path(ctx, it) to it.size }
+            val hasQ4 = q4 != null && q4.first.isFile && q4.first.length() == q4.second
+            val hasQ3 = q3 != null && q3.first.isFile && q3.first.length() == q3.second
+            preferExistingQ3 = profile.tier != Tier.ENTRY && !hasQ4 && hasQ3
+        }
+    }
+
+    val turboIds = remember(profile, preferExistingQ3) {
+        val base = ModelCatalog.turboIdsFor(profile)
+        if (preferExistingQ3) base.map { if (it == "text_encoder_q4") "text_encoder_q3" else it } else base
+    }
     val standardIds = remember { ModelCatalog.standardAddonIds() }
     val editorIds = remember { ModelCatalog.editorAddonIds() }
-    val advancedIds = remember(profile) { ModelCatalog.advancedIdsFor(profile) }
+    val advancedIds = remember(profile, preferExistingQ3) {
+        val base = ModelCatalog.advancedIdsFor(profile)
+        if (preferExistingQ3) base.map { if (it == "text_encoder_q3") "text_encoder_q4" else it } else base
+    }
 
     val turboEntries = remember(turboIds) { turboIds.mapNotNull { ModelCatalog.entry(it) } }
     val standardEntries = remember(standardIds) { standardIds.mapNotNull { ModelCatalog.entry(it) } }
@@ -285,8 +308,9 @@ fun ModelsTab(
         }
 
         if (showAdvanced) {
+            val (maxVramGib, maxRamGib) = remember(ram.availMb) { HardwareProfiler.memoryBudgetsGib(ram.availMb) }
             Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(stringResource(R.string.models_hw_heading), style = MaterialTheme.typography.titleSmall)
                     Text(
                         "${stringResource(R.string.models_profile)}: ${profile.name} · ${profile.ramGb} GB RAM",
@@ -308,6 +332,31 @@ fun ModelsTab(
                             " · " + stringResource(R.string.models_threads, profile.threads),
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    Text(
+                        stringResource(R.string.models_mem_budget, maxVramGib, maxRamGib),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.settings_cpu_safe_mode), style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                stringResource(R.string.settings_cpu_safe_mode_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = forceCpu, onCheckedChange = onForceCpuChange)
+                    }
+                    if (settings.profileOverride != null) {
+                        OutlinedButton(onClick = onResetProfile) {
+                            Text(stringResource(R.string.models_reset_profile))
+                        }
+                    }
                 }
             }
             advancedEntries.forEach { entry ->

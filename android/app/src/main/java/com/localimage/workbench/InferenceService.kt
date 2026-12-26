@@ -47,6 +47,7 @@ class InferenceService : Service() {
         const val EXTRA_CFG = "cfg"
         const val EXTRA_VARIANT = "variant"
         const val EXTRA_DECODER = "decoder"
+        const val EXTRA_FORCE_CPU = "force_cpu"
         const val EXTRA_REF_SHM = "ref_shm"
         const val EXTRA_MASK_SHM = "mask_shm"
         const val EXTRA_INPAINT_STRENGTH = "inpaint_strength"
@@ -85,6 +86,8 @@ class InferenceService : Service() {
             vaeTiling: Boolean,
             threads: Int,
             prefixCacheMode: String,
+            maxVramGib: Float,
+            maxRamGib: Float,
         ): Boolean
 
         @JvmStatic
@@ -241,7 +244,10 @@ class InferenceService : Service() {
         val negative = intent.getStringExtra(EXTRA_NEGATIVE).orEmpty()
         val variant = intent.getStringExtra(EXTRA_VARIANT) ?: VARIANT_TURBO
         val decoder = intent.getStringExtra(EXTRA_DECODER) ?: DECODER_TAE
+        val forceCpu = intent.getBooleanExtra(EXTRA_FORCE_CPU, Settings(this).forceCpuFallback)
         val profile = HardwareProfiler.detect(this)
+        val ramSnap = HardwareProfiler.currentRam(this)
+        val (maxVramGib, maxRamGib) = HardwareProfiler.memoryBudgetsGib(ramSnap.availMb)
         val width = intent.getIntExtra(EXTRA_WIDTH, profile.resolution)
         val height = intent.getIntExtra(EXTRA_HEIGHT, width)
         val steps = intent.getIntExtra(EXTRA_STEPS, if (variant == VARIANT_STANDARD) 20 else profile.steps)
@@ -338,13 +344,17 @@ class InferenceService : Service() {
                     ""
                 }
 
-                // 1) Catena acceleratori: NPU Hexagon HTP0 -> GPU Vulkan -> CPU.
-                val hexProbe = cachedHexagonProbe ?: nativeProbeHexagon().also { cachedHexagonProbe = it }
-                val vkProbe = cachedVulkanProbe ?: run {
-                    val minMb = if (profile.lowMem) 1024 else 2048
-                    nativeProbeVulkan(minMb).also { cachedVulkanProbe = it }
+                // 1) Catena acceleratori: NPU Hexagon HTP0 -> GPU Vulkan -> CPU (oppure CPU safe mode).
+                val (candidates, baseNotes) = if (forceCpu) {
+                    BackendChain.plan("", "", threads, forceCpu = true)
+                } else {
+                    val hexProbe = cachedHexagonProbe ?: nativeProbeHexagon().also { cachedHexagonProbe = it }
+                    val vkProbe = cachedVulkanProbe ?: run {
+                        val minMb = if (profile.lowMem) 1024 else 2048
+                        nativeProbeVulkan(minMb).also { cachedVulkanProbe = it }
+                    }
+                    BackendChain.plan(hexProbe, vkProbe, threads, forceCpu = false)
                 }
-                val (candidates, baseNotes) = BackendChain.plan(hexProbe, vkProbe, threads)
                 val notes = baseNotes.toMutableList()
 
                 // 2) Inizializza il contesto provando i backend in ordine (pipeline sequenziale run_once=true).
@@ -355,6 +365,7 @@ class InferenceService : Service() {
                     val ok = nativeInit(
                         modelsDir, ditFile, teFile, visionFile, vaeFile, useTae,
                         candidate.id, profile.lowMem, profile.vaeTiling, threads, profile.prefixCacheMode,
+                        maxVramGib, maxRamGib,
                     )
                     if (ok) {
                         activeCandidate = candidate

@@ -173,7 +173,7 @@
     <string name="privacy_biometric_auth_failed">Authentication failed: %1$s</string>
     <string name="privacy_ttl_desc">Images saved with a TTL are deleted by a WorkManager job even if the app is closed.</string>
     <string name="privacy_session_heading">What «Reset session» does</string>
-    <string name="privacy_session_desc">Clears only the images and previews currently in RAM, zeroes buffers and restarts the C++ core (releasing memory). It does NOT delete individual images saved in the Vault or exported PNGs.</string>
+    <string name="privacy_session_desc">Clears only the images and previews currently in RAM, zeroes buffers and restarts the local engine (releasing memory). It does NOT delete individual images saved in the Vault or exported PNGs.</string>
     <string name="privacy_include_vault">Also destroy all encrypted Vault keys</string>
     <string name="session_reset_button">Reset session</string>
     <string name="session_reset_ram">Session reset: RAM buffers cleared. Vault and exported files untouched.</string>
@@ -227,7 +227,7 @@
     <string name="nav_vault">Vault</string>
     <string name="top_reset_btn">Reset</string>
     <string name="panic_dialog_title">Reset session vs Panic Wipe</string>
-    <string name="panic_explain_session">• Reset session (default): clears ONLY images, previews, session history and prompts currently in RAM, and restarts the C++ engine. Your encrypted Vault and exported PNGs stay untouched.</string>
+    <string name="panic_explain_session">• Reset session (default): clears ONLY images, previews, session history and prompts currently in RAM, and restarts the local engine. Your encrypted Vault and exported PNGs stay untouched.</string>
     <string name="panic_explain_full">• Full Panic Wipe (check box below): also performs irreversible crypto-shredding of ALL keys and encrypted files in the Vault.</string>
     <string name="panic_confirm_session">Reset RAM session</string>
     <string name="panic_confirm_full">Panic Wipe (RAM + Vault)</string>
@@ -301,4 +301,17 @@
     <string name="dismiss">Dismiss</string>
     <string name="settings_app_heading">App settings &amp; privacy</string>
     <string name="onb_download_turbo_pack">Download Turbo Pack (Wi-Fi)</string>
+
+    <!-- v0.3.1 Android UMA memory budgeting, real exit diagnostics & CPU Safe Mode -->
+    <string name="backend_cpu_safe_badge">CPU · Safe Mode</string>
+    <string name="backend_cpu_safe_detail">CPU Safe Mode (Vulkan GPU disabled)</string>
+    <string name="lmkd_switched_cpu">Low memory while using GPU/Vulkan (lmkd%1$s). Switched automatically to Safe CPU mode (lower RAM footprint) — tap Generate to retry.</string>
+    <string name="lmkd_no_further_downgrade_detail">Out of memory (lmkd, free RAM %1$.1f GB%2$s) even at the minimum profile. Close background apps or switch to the Q3 Compact Prompt Reader in Models.</string>
+    <string name="native_crash_switched_cpu">GPU/Vulkan driver stopped unexpectedly (%1$s). Switched automatically to Safe CPU mode — tap Generate to retry.</string>
+    <string name="native_crash_detail">Local engine stopped unexpectedly (%1$s). Try closing other apps or lowering resolution.</string>
+    <string name="profile_reset_done">Auto-profile restored: %1$s (%2$d GB RAM · %3$d px).</string>
+    <string name="models_mem_budget">UMA memory caps: GPU %1$.2f GiB · RAM %2$.2f GiB (segmented · no prefetch)</string>
+    <string name="settings_cpu_safe_mode">Safe CPU mode (disable Vulkan GPU)</string>
+    <string name="settings_cpu_safe_mode_desc">Lower memory peaks and avoids mobile GPU driver crashes (slower, more stable).</string>
+    <string name="models_reset_profile">Restore auto-detected profile</string>
 </resources>

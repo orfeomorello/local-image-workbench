@@ -29,6 +29,7 @@ data class InferenceRequest(
     val maskWidth: Int = 0,
     val maskHeight: Int = 0,
     val inpaintStrength: Float = 0.9f,
+    val forceCpu: Boolean = false,
 )
 
 data class InferenceProgress(
@@ -220,6 +221,7 @@ object InferenceClient {
             putExtra(InferenceService.EXTRA_CFG, request.cfg)
             putExtra(InferenceService.EXTRA_VARIANT, request.variant)
             putExtra(InferenceService.EXTRA_DECODER, request.decoder)
+            putExtra(InferenceService.EXTRA_FORCE_CPU, request.forceCpu)
             if (refShms.isNotEmpty()) putParcelableArrayListExtra(InferenceService.EXTRA_REF_SHM, refShms)
             maskShm?.let {
                 putExtra(InferenceService.EXTRA_MASK_SHM, it)

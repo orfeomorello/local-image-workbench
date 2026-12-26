@@ -266,6 +266,10 @@ void free_ctx_locked() {
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     g_vm = vm;
+    // Android UMA hardening: evita blocchi Vulkan da 1 GiB e pool idle fino a 1 GiB
+    // che fanno scattare Android lmkd prima ancora di avviare il primo step.
+    setenv("GGML_VK_REUSE_BUFFERS", "0", 1);
+    setenv("GGML_VK_SUBALLOCATION_BLOCK_SIZE", "134217728", 1);  // 128 MiB
     return JNI_VERSION_1_6;
 }
 
@@ -276,7 +280,7 @@ Java_com_localimage_workbench_InferenceService_nativeInit(
     jstring jModelsDir, jstring jDitFile, jstring jTextEncoderFile,
     jstring jVisionFile, jstring jVaeFile, jboolean useTae,
     jstring jBackend, jboolean lowMem, jboolean vaeTiling, jint threads,
-    jstring jPrefixCache) {
+    jstring jPrefixCache, jfloat maxVramGib, jfloat maxRamGib) {
     std::lock_guard<std::mutex> lock(g_ctx_mutex);
     if (g_generating.load()) return JNI_FALSE;
     free_ctx_locked();
@@ -355,11 +359,32 @@ Java_com_localimage_workbench_InferenceService_nativeInit(
     } else {
         set_s("model_args", "qwen_image_2_1_prefix_cache_type=q8_0");
     }
-    set_s("segmented_compute", "auto");
-    set_b("enable_mmap", true);
-    if (lowMem) set_s("params_backend", "cpu");
+    set_s("segmented_compute", "on");  // Streaming layer-by-layer su GPU mobile (evita picchi monolitici)
+    set_b("enable_mmap", true);        // Pesi GGUF in page cache pulita read-only (0 RSS anonima)
+    set_b("eager_load", false);        // Carica ogni componente solo nel proprio stadio
+    set_b("disable_prefetch", true);   // Non pre-caricare il DiT (4.2 GB) mentre gira il Text Encoder (5 GB)
+    if (bk != "cpu" && bk != "hexagon" && bk != "HTP0") {
+        // Su Android UMA la VRAM coincide con la RAM: mai duplicare 5 GB in Vulkan DMA-BUF.
+        set_s("params_backend", "cpu");
+    } else if (lowMem) {
+        set_s("params_backend", "cpu");
+    }
+    char vram_buf[32] = {};
+    char ram_buf[32] = {};
+    if (maxVramGib > 0.0f && bk != "cpu") {
+        std::snprintf(vram_buf, sizeof(vram_buf), "%.2f", static_cast<double>(maxVramGib));
+        set_s("max_vram", vram_buf);
+    }
+    if (maxRamGib > 0.0f) {
+        std::snprintf(ram_buf, sizeof(ram_buf), "%.2f", static_cast<double>(maxRamGib));
+        set_s("max_ram", ram_buf);
+    }
     if (threads > 0) set_i("n_threads", static_cast<int64_t>(threads));
     set_b("run_once", true);  // 3 stadi sequenziali: un componente alla volta in memoria
+
+    LOGI("nativeInit: backend=%s lowMem=%d threads=%d max_vram=%s max_ram=%s segmented=on prefetch=off",
+         bk.c_str(), lowMem == JNI_TRUE ? 1 : 0, static_cast<int>(threads),
+         vram_buf[0] ? vram_buf : "auto", ram_buf[0] ? ram_buf : "auto");
 
     if (ok) {
         sd_status_t st = sd_ctx_create(opt, &g_ctx);

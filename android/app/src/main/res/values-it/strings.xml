@@ -169,7 +169,7 @@
     <string name="privacy_biometric_auth_failed">Autenticazione non riuscita: %1$s</string>
     <string name="privacy_ttl_desc">Le immagini salvate con TTL vengono eliminate da un job WorkManager anche se l\'app è chiusa.</string>
     <string name="privacy_session_heading">Cosa fa «Azzera sessione»</string>
-    <string name="privacy_session_desc">Cancella solo le immagini e le anteprime attualmente in RAM, azzera i buffer e riavvia il core C++ (rilasciando la memoria). NON elimina le singole immagini salvate nel Vault né i PNG esportati.</string>
+    <string name="privacy_session_desc">Cancella solo le immagini e le anteprime attualmente in RAM, azzera i buffer e riavvia il motore locale (rilasciando la memoria). NON elimina le singole immagini salvate nel Vault né i PNG esportati.</string>
     <string name="privacy_include_vault">Includi anche la distruzione di tutte le chiavi del Vault cifrato</string>
     <string name="session_reset_button">Azzera sessione</string>
     <string name="session_reset_ram">Sessione azzerata: buffer RAM puliti. Vault e file esportati intatti.</string>
@@ -223,7 +223,7 @@
     <string name="nav_vault">Vault</string>
     <string name="top_reset_btn">Azzera</string>
     <string name="panic_dialog_title">Azzera sessione vs Panic Wipe</string>
-    <string name="panic_explain_session">• Azzera sessione (predefinito): cancella SOLO immagini, anteprime, cronologia e prompt attualmente in RAM e riavvia il motore C++. Il Vault cifrato e i PNG esportati restano intatti.</string>
+    <string name="panic_explain_session">• Azzera sessione (predefinito): cancella SOLO immagini, anteprime, cronologia e prompt attualmente in RAM e riavvia il motore locale. Il Vault cifrato e i PNG esportati restano intatti.</string>
     <string name="panic_explain_full">• Panic Wipe totale (spunta sotto): oltre alla RAM, esegue il crypto-shredding irreversibile di TUTTE le chiavi e dei file cifrati nel Vault.</string>
     <string name="panic_confirm_session">Azzera solo RAM</string>
     <string name="panic_confirm_full">Panic Wipe (RAM + Vault)</string>
@@ -297,4 +297,17 @@
     <string name="dismiss">Chiudi</string>
     <string name="settings_app_heading">Impostazioni app e privacy</string>
     <string name="onb_download_turbo_pack">Scarica pack Turbo (Wi-Fi)</string>
+
+    <!-- v0.3.1 Budget memoria Android UMA, diagnostica exit reale & Modalità sicura CPU -->
+    <string name="backend_cpu_safe_badge">CPU · Sicura</string>
+    <string name="backend_cpu_safe_detail">Modalità sicura CPU (GPU Vulkan disattivata)</string>
+    <string name="lmkd_switched_cpu">Memoria insufficiente usando GPU/Vulkan (lmkd%1$s). Passato automaticamente in modalità sicura CPU (meno RAM) — tocca Genera per riprovare.</string>
+    <string name="lmkd_no_further_downgrade_detail">Memoria insufficiente (lmkd, RAM libera %1$.1f GB%2$s) anche al profilo minimo. Chiudi le app in background o usa il Lettore Prompt Q3 Compatto in Modelli.</string>
+    <string name="native_crash_switched_cpu">Il driver GPU/Vulkan si è chiuso inaspettatamente (%1$s). Passato automaticamente in modalità sicura CPU — tocca Genera per riprovare.</string>
+    <string name="native_crash_detail">Il motore locale si è arrestato inaspettatamente (%1$s). Prova a chiudere altre app o ridurre la risoluzione.</string>
+    <string name="profile_reset_done">Profilo automatico ripristinato: %1$s (%2$d GB RAM · %3$d px).</string>
+    <string name="models_mem_budget">Limiti memoria UMA: GPU %1$.2f GiB · RAM %2$.2f GiB (segmentato · no prefetch)</string>
+    <string name="settings_cpu_safe_mode">Modalità sicura CPU (disattiva GPU Vulkan)</string>
+    <string name="settings_cpu_safe_mode_desc">Riduce i picchi di RAM ed evita crash dei driver GPU mobile (più lenta, più stabile).</string>
+    <string name="models_reset_profile">Ripristina profilo automatico</string>
 </resources>

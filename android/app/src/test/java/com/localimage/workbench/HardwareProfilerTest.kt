@@ -188,6 +188,49 @@ class HardwareProfilerTest {
         )
         assertEquals(listOf("cpu"), c3.map { it.id })
         assertEquals(2, n3.size)
+
+        val (c4, n4) = BackendChain.plan(
+            hexagonProbe = "hexagon_ok|HTP0|Qualcomm Hexagon HTP0",
+            vulkanProbe = "vulkan_ok|Adreno 750|8192|6144|fp16=1",
+            threads = 6,
+            forceCpu = true,
+        )
+        assertEquals(listOf("cpu"), c4.map { it.id })
+        assertTrue(n4.any { it.contains("CPU safe mode") })
+    }
+
+    @Test
+    fun nominalRamGb_handlesAndroidKernelCarveouts() {
+        val gb = 1024L * 1024L * 1024L
+        assertEquals(24, HardwareProfiler.nominalRamGb((22.5 * gb).toLong()))
+        assertEquals(16, HardwareProfiler.nominalRamGb((15.1 * gb).toLong()))
+        assertEquals(12, HardwareProfiler.nominalRamGb((11.1 * gb).toLong()))
+        assertEquals(8, HardwareProfiler.nominalRamGb((7.3 * gb).toLong()))
+        assertEquals(5, HardwareProfiler.nominalRamGb((5.5 * gb).toLong()))
+    }
+
+    @Test
+    fun memoryBudgetsGib_staysConservativeForAndroidLmkd() {
+        val (vram12, ram12) = HardwareProfiler.memoryBudgetsGib(6800L)
+        assertTrue("vram=$vram12", vram12 in 1.2f..1.8f)
+        assertTrue("ram=$ram12", ram12 in 2.0f..2.8f)
+
+        val (vramLow, ramLow) = HardwareProfiler.memoryBudgetsGib(2800L)
+        assertEquals(0.85f, vramLow, 0.01f)
+        assertEquals(1.10f, ramLow, 0.01f)
+
+        val (vramHigh, ramHigh) = HardwareProfiler.memoryBudgetsGib(12000L)
+        assertEquals(2.50f, vramHigh, 0.01f)
+        assertEquals(4.00f, ramHigh, 0.01f)
+    }
+
+    @Test
+    fun processHealth_decodesCommonPosixSignals() {
+        assertEquals("SIGSEGV", ProcessHealth.decodeSignal(11))
+        assertEquals("SIGABRT", ProcessHealth.decodeSignal(6))
+        assertEquals("SIGKILL", ProcessHealth.decodeSignal(9))
+        assertEquals("SIGSYS", ProcessHealth.decodeSignal(31))
+        assertEquals("SIG(42)", ProcessHealth.decodeSignal(42))
     }
 
     @Test
