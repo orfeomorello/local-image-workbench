@@ -157,8 +157,13 @@ std::string probe_vulkan(int min_memory_mb) {
     const std::string name = props.deviceName;
 
     if (props.apiVersion < VK_API_VERSION_1_2) {
+        char ver[48];
+        std::snprintf(ver, sizeof(ver), "v%u.%u.%u",
+                      VK_VERSION_MAJOR(props.apiVersion),
+                      VK_VERSION_MINOR(props.apiVersion),
+                      VK_VERSION_PATCH(props.apiVersion));
         vkDestroyInstance(instance, nullptr);
-        return "vulkan_fallback|api<1.2 (" + name + ")";
+        return "vulkan_fallback|api<1.2 (" + name + ", " + ver + ")";
     }
 
     // Requisito obbligatorio ggml-vulkan: storageBuffer16BitAccess (Vulkan 1.1).
@@ -282,6 +287,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     setenv("GGML_VK_SUBALLOCATION_BLOCK_SIZE", "134217728", 1);  // 128 MiB
     setenv("GGML_VK_DISABLE_COOPMAT", "1", 1);
     setenv("GGML_VK_DISABLE_BFLOAT16", "1", 1);
+    setenv("OMP_WAIT_POLICY", "PASSIVE", 1);
     return JNI_VERSION_1_6;
 }
 

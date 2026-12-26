@@ -8,12 +8,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +27,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -30,6 +37,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,11 +56,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import kotlinx.coroutines.delay
@@ -214,6 +231,7 @@ fun ResultSection(
     var showSaveVaultDialog by remember { mutableStateOf(false) }
     var selectedTtl by remember { mutableLongStateOf(0L) }
     var showExportWarning by remember { mutableStateOf(false) }
+    var showZoomViewer by remember { mutableStateOf(false) }
 
     // Export esplicito via SAF (CreateDocument): file NON cifrato, confermato dall'utente.
     val createDoc = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
@@ -279,17 +297,51 @@ fun ResultSection(
         }
 
         if (bitmap != null && !bitmap.isRecycled) {
+            val ratio = (bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()).coerceIn(0.55f, 1.85f)
             Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Image(
-                        bitmap.asImageBitmap(),
-                        contentDescription = stringResource(R.string.result_heading),
-                        contentScale = ContentScale.Fit,
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                    )
+                            .aspectRatio(ratio)
+                            .heightIn(min = 240.dp, max = 420.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0A0D12))
+                            .clickable { showZoomViewer = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            bitmap.asImageBitmap(),
+                            contentDescription = stringResource(R.string.result_heading),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.Black.copy(alpha = 0.62f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Search,
+                                    contentDescription = stringResource(R.string.zoom_tap_hint),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    stringResource(R.string.zoom_tap_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                )
+                            }
+                        }
+                    }
                     activeItem?.let { item ->
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -443,6 +495,169 @@ fun ResultSection(
                 TextButton(onClick = { showExportWarning = false }) { Text(stringResource(R.string.cancel)) }
             },
         )
+    }
+    if (showZoomViewer && bitmap != null && !bitmap.isRecycled) {
+        val header = activeItem?.let {
+            "${it.width}×${it.height} · ${stringResource(R.string.zoom_viewer_ram_note)}"
+        } ?: "${bitmap.width}×${bitmap.height} · ${stringResource(R.string.zoom_viewer_ram_note)}"
+        ZoomableImageDialog(
+            bitmap = bitmap,
+            title = header,
+            onDismiss = { showZoomViewer = false },
+        )
+    }
+}
+
+/**
+ * Visualizzatore a schermo intero solo in RAM (FLAG_SECURE attivo, nessun file su disco):
+ * supporta pinch-to-zoom con due dita, trascinamento, doppio tap (1x <-> 2.5x) e pulsanti - / Reset / +.
+ */
+@Composable
+fun ZoomableImageDialog(
+    bitmap: Bitmap,
+    title: String,
+    onDismiss: () -> Unit,
+) {
+    if (bitmap.isRecycled) return
+    var scale by remember(bitmap) { mutableFloatStateOf(1f) }
+    var offset by remember(bitmap) { mutableStateOf(Offset.Zero) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampOffset(raw: Offset, s: Float): Offset {
+        if (s <= 1f || boxSize.width <= 0 || boxSize.height <= 0) return Offset.Zero
+        val maxX = (boxSize.width * (s - 1f)) / 2f
+        val maxY = (boxSize.height * (s - 1f)) / 2f
+        return Offset(raw.x.coerceIn(-maxX, maxX), raw.y.coerceIn(-maxY, maxY))
+    }
+
+    fun applyScale(newScale: Float) {
+        val clamped = newScale.coerceIn(1f, 8f)
+        scale = clamped
+        offset = if (clamped <= 1.01f) Offset.Zero else clampOffset(offset, clamped)
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            securePolicy = SecureFlagPolicy.SecureOn,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Surface(
+            color = Color(0xFF07090D),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                // Barra superiore: info + chiudi
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF10151F))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = stringResource(R.string.privacy_close),
+                            tint = Color.White,
+                        )
+                    }
+                }
+
+                // Area immagine con pinch-to-zoom, pan e doppio tap
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clipToBounds()
+                        .onSizeChanged { boxSize = it }
+                        .pointerInput(bitmap) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale > 1.15f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        applyScale(2.5f)
+                                    }
+                                },
+                            )
+                        }
+                        .pointerInput(bitmap) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 8f)
+                                val nextOffset = if (nextScale <= 1.01f) {
+                                    Offset.Zero
+                                } else {
+                                    clampOffset(offset + pan, nextScale)
+                                }
+                                scale = nextScale
+                                offset = nextOffset
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (!bitmap.isRecycled) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(8.dp)
+                                .graphicsLayer(
+                                    scaleX = scale,
+                                    scaleY = scale,
+                                    translationX = offset.x,
+                                    translationY = offset.y,
+                                ),
+                        )
+                    }
+                }
+
+                // Barra inferiore con controlli rapidi - / % / +
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF10151F))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = { applyScale(scale / 1.5f) },
+                        enabled = scale > 1.01f,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                    ) {
+                        Text("−", style = MaterialTheme.typography.titleMedium)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            scale = 1f
+                            offset = Offset.Zero
+                        },
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Text("${(scale * 100).roundToInt()}% · ${stringResource(R.string.zoom_reset)}")
+                    }
+                    FilledTonalButton(
+                        onClick = { applyScale(scale * 1.5f) },
+                        enabled = scale < 7.99f,
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                    ) {
+                        Text("+", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        }
     }
 }
 

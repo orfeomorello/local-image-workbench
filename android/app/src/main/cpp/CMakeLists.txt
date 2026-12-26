@@ -38,6 +38,11 @@ set(SD_WEBP OFF CACHE BOOL "" FORCE)
 set(SD_WEBM OFF CACHE BOOL "" FORCE)
 set(GGML_VULKAN ON CACHE BOOL "" FORCE)
 set(GGML_VULKAN_SHADERS_GEN_TOOLCHAIN "${CMAKE_CURRENT_SOURCE_DIR}/host-toolchain.cmake" CACHE FILEPATH "" FORCE)
+# ARM64 CPU acceleration: tutti i dispositivi Android 11+ con >=8 GB RAM (Cortex-A55/A76/A78/A710/X1+)
+# supportano ARMv8.2-A + dotprod + fp16 (3x-5x piu' veloce su Q4_K/Q3_K rispetto ad armv8-a base).
+# KleidiAI abilita in aggiunta micro-kernel ARM assembly con dispatch runtime via getauxval().
+set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+set(GGML_CPU_KLEIDIAI ON CACHE BOOL "" FORCE)
 
 add_subdirectory("${SD_CPP_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/sdcpp")
 

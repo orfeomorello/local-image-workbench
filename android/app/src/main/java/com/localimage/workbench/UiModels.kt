@@ -337,7 +337,8 @@ fun ModelsTab(
                     }
                     Text(
                         stringResource(R.string.models_pipeline_value, profile.resolution, profile.steps) +
-                            " · " + stringResource(R.string.models_threads, profile.threads),
+                            " · " + stringResource(R.string.models_threads, profile.threads) +
+                            " (ARMv8.2 DOTPROD+FP16 · KleidiAI)",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(

@@ -310,4 +310,7 @@
     <string name="settings_cpu_safe_mode">Modalità sicura CPU (disattiva GPU Vulkan)</string>
     <string name="settings_cpu_safe_mode_desc">Riduce i picchi di RAM ed evita crash dei driver GPU mobile (più lenta, più stabile).</string>
     <string name="models_reset_profile">Ripristina profilo automatico</string>
+    <string name="zoom_tap_hint">Tocca per ingrandire</string>
+    <string name="zoom_reset">Reset</string>
+    <string name="zoom_viewer_ram_note">Solo RAM · pizzica o usa −/+</string>
 </resources>

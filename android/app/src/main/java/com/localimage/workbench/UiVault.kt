@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,7 +40,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.content.ContextCompat
@@ -424,22 +422,10 @@ fun VaultPrivacyTab(
     }
 
     viewing?.let { bmp ->
-        Dialog(
-            onDismissRequest = { closeViewer() },
-            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        ) {
-            Card(shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.privacy_vault_opened), style = MaterialTheme.typography.bodySmall)
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = stringResource(R.string.privacy_vault_heading),
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                    )
-                    TextButton(onClick = { closeViewer() }) { Text(stringResource(R.string.privacy_close)) }
-                }
-            }
-        }
+        ZoomableImageDialog(
+            bitmap = bmp,
+            title = "${bmp.width}×${bmp.height} · ${stringResource(R.string.privacy_vault_opened)}",
+            onDismiss = { closeViewer() },
+        )
     }
 }

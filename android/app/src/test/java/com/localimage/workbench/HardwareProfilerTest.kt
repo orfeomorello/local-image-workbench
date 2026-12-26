@@ -249,6 +249,28 @@ class HardwareProfilerTest {
     }
 
     @Test
+    fun performanceCoreCount_excludesSlowLittleCores() {
+        // Dimensity 8200 (MT6895Z): 4x A55 @ 2.0 GHz + 3x A78 @ 3.0 GHz + 1x A78 @ 3.1 GHz -> 4 big cores
+        assertEquals(
+            4,
+            HardwareProfiler.performanceCoreCount(
+                listOf(2000000, 2000000, 2000000, 2000000, 3000000, 3000000, 3000000, 3100000),
+                totalCores = 8,
+            ),
+        )
+        // Snapdragon 8 Gen 2: 3x A510 + 4x A715/A710 + 1x X3 -> 5 big cores
+        assertEquals(
+            5,
+            HardwareProfiler.performanceCoreCount(
+                listOf(2016000, 2016000, 2016000, 2803000, 2803000, 2803000, 2803000, 3187000),
+                totalCores = 8,
+            ),
+        )
+        // Unreadable sysfs fallback -> 4 threads on 8-core phone
+        assertEquals(4, HardwareProfiler.performanceCoreCount(emptyList(), totalCores = 8))
+    }
+
+    @Test
     fun estimateRemainingSeconds_computesLinearEta() {
         assertNull(HardwareProfiler.estimateRemainingSeconds(0L, 1L, 4L))
         assertNull(HardwareProfiler.estimateRemainingSeconds(5000L, 0L, 4L))

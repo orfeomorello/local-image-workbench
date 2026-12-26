@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import java.io.File
 
 /** Livello del profilo hardware: Top (>=16 GB), Medio (>=12 GB), Entry (>=8 GB), Non supportato. */
 enum class Tier(val label: String) {
@@ -93,6 +94,40 @@ object HardwareProfiler {
         return maxVramGib to maxRamGib
     }
 
+    /**
+     * Determina il numero ottimale di thread CPU evitando i core LITTLE (es. Cortex-A55)
+     * che rallentano le barriere OpenMP sui SoC big.LITTLE (es. Dimensity 8200: 4xA78 + 4xA55 -> 4 thread).
+     */
+    fun performanceCoreCount(maxFreqsKhz: List<Long>, totalCores: Int): Int {
+        val valid = maxFreqsKhz.filter { it > 0L }
+        if (valid.size >= 2) {
+            val maxFreq = valid.max()
+            val minFreq = valid.min()
+            if (minFreq < (maxFreq * 0.85).toLong()) {
+                val threshold = (maxFreq * 0.72).toLong()
+                val bigCount = valid.count { it >= threshold }
+                if (bigCount in 1..6) {
+                    return bigCount.coerceIn(2, 6)
+                }
+            }
+        }
+        return (totalCores / 2).coerceIn(2, 4)
+    }
+
+    private fun detectPerformanceThreads(): Int {
+        val total = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val freqs = (0 until total).mapNotNull { idx ->
+            runCatching {
+                File("/sys/devices/system/cpu/cpu$idx/cpufreq/cpuinfo_max_freq")
+                    .takeIf { it.isFile }
+                    ?.readText()
+                    ?.trim()
+                    ?.toLongOrNull()
+            }.getOrNull()
+        }
+        return performanceCoreCount(freqs, total)
+    }
+
     /** Rilevamento reale del dispositivo. Applica l'eventuale override salvato dopo un OOM/lmkd. */
     fun detect(context: Context): HardwareProfile {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -110,7 +145,7 @@ object HardwareProfiler {
                 Build.BOARD.startsWith("kona", ignoreCase = true) ||
                 Build.BOARD.startsWith("lahaina", ignoreCase = true)
         }
-        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val threads = detectPerformanceThreads()
         val base = profileFor(ramGb, vulkan, hexagon, threads)
         val override = Settings(context).profileOverride
         return applyOverrideChain(base, override)
