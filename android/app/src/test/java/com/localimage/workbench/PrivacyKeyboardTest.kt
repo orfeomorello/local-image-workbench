@@ -37,4 +37,34 @@ class PrivacyKeyboardTest {
         assertNotEquals(lower.flatten(), shuffledA.flatten())
         assertEquals(lower.flatten().toSet(), shuffledA.flatten().toSet())
     }
+
+    @Test
+    fun controller_allowsOnlySingleActiveFieldAtATime() {
+        val ctrl = PrivacyKeyboardController()
+        var fieldA = "hello"
+        var fieldB = ""
+
+        assertEquals(false, ctrl.isOpen)
+        ctrl.open("fieldA", "Prompt", fieldA, true) { fieldA = it }
+        assertEquals(true, ctrl.isOpen)
+        assertEquals(true, ctrl.isActive("fieldA"))
+        assertEquals(false, ctrl.isActive("fieldB"))
+
+        ctrl.applyText("hello world")
+        assertEquals("hello world", fieldA)
+        assertEquals("", fieldB)
+
+        // Switching to fieldB must deactivate fieldA so two keyboards can never coexist
+        ctrl.toggle("fieldB", "Negative", fieldB, false) { fieldB = it }
+        assertEquals(true, ctrl.isOpen)
+        assertEquals(false, ctrl.isActive("fieldA"))
+        assertEquals(true, ctrl.isActive("fieldB"))
+        ctrl.applyText("blurry")
+        assertEquals("hello world", fieldA)
+        assertEquals("blurry", fieldB)
+
+        // Toggling active field again closes the keyboard
+        ctrl.toggle("fieldB", "Negative", fieldB, false) { fieldB = it }
+        assertEquals(false, ctrl.isOpen)
+    }
 }

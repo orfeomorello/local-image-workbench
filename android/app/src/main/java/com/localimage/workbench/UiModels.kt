@@ -4,21 +4,32 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +64,14 @@ private fun formatSize(bytes: Long): String {
     else String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
-/** Tab 3 · Modelli & Download: HardwareProfiler, licenza, Model Manager, Airgap, import SAF. */
+/**
+ * Tab 3 · Modelli & Download — organizzato chiaramente per l'utente medio:
+ * 1. Licenza, spazio libero, Wi-Fi / Offline
+ * 2. Sezione TURBO (consigliata · 3 file essenziali + pulsante 1-tap)
+ * 3. Sezione STANDARD (opzionale · 20 step + VAE BF16)
+ * 4. Estensione Editor foto (opzionale · mmproj)
+ * 5. File avanzati e info hardware (richiusi di default)
+ */
 @Composable
 fun ModelsTab(
     profile: HardwareProfile,
@@ -65,6 +85,7 @@ fun ModelsTab(
     var wifiOnly by remember { mutableStateOf(settings.wifiOnly) }
     var airgap by remember { mutableStateOf(settings.airgap) }
     var showLicense by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(false) }
     var freeBytes by remember { mutableStateOf(-1L) }
     var refreshKey by remember { mutableIntStateOf(0) }
     val noticeText = remember {
@@ -73,46 +94,65 @@ fun ModelsTab(
     }
     val licenseUrl = "https://huggingface.co/Qwen/Qwen-Image-2.1/blob/main/LICENSE"
 
-    LaunchedEffect(refreshKey) {
-        freeBytes = withContext(Dispatchers.IO) { ModelCatalog.freeBytes(ctx) }
+    val turboIds = remember(profile) { ModelCatalog.turboIdsFor(profile) }
+    val standardIds = remember { ModelCatalog.standardAddonIds() }
+    val editorIds = remember { ModelCatalog.editorAddonIds() }
+    val advancedIds = remember(profile) { ModelCatalog.advancedIdsFor(profile) }
+
+    val turboEntries = remember(turboIds) { turboIds.mapNotNull { ModelCatalog.entry(it) } }
+    val standardEntries = remember(standardIds) { standardIds.mapNotNull { ModelCatalog.entry(it) } }
+    val editorEntries = remember(editorIds) { editorIds.mapNotNull { ModelCatalog.entry(it) } }
+    val advancedEntries = remember(advancedIds) { advancedIds.mapNotNull { ModelCatalog.entry(it) } }
+
+    var turboMissingCount by remember { mutableIntStateOf(turboEntries.size) }
+    var standardMissingCount by remember { mutableIntStateOf(standardEntries.size) }
+    var editorMissingCount by remember { mutableIntStateOf(editorEntries.size) }
+
+    LaunchedEffect(refreshKey, turboEntries, standardEntries, editorEntries) {
+        withContext(Dispatchers.IO) {
+            freeBytes = ModelCatalog.freeBytes(ctx)
+            fun countMissing(list: List<ModelEntry>): Int = list.count { e ->
+                val f = ModelCatalog.path(ctx, e)
+                !f.isFile || f.length() != e.size
+            }
+            turboMissingCount = countMissing(turboEntries)
+            standardMissingCount = countMissing(standardEntries)
+            editorMissingCount = countMissing(editorEntries)
+        }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // ---------------------------------------------------------- HardwareProfiler
-        Card {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.models_hw_heading), style = MaterialTheme.typography.titleMedium)
-                Text("${stringResource(R.string.models_profile)}: ${profile.name} · ${profile.ramGb} GB RAM", style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "Vulkan: ${yesNo(profile.vulkan)} · Hexagon: ${yesNo(profile.hexagon)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (activeBackendBadge.isNotBlank()) {
-                    Text(
-                        stringResource(R.string.backend_active_label, "$activeBackendBadge ($activeBackendDetail)"),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+    fun startPack(ids: List<String>) {
+        val started = ModelManager.enqueue(ctx, ids, wifiOnly, licenseAccepted)
+        onStatus(
+            ctx.getString(
+                when {
+                    started -> R.string.models_downloads_started
+                    airgap -> R.string.models_airgap_blocked
+                    else -> R.string.models_license_required
                 }
-                Text(stringResource(R.string.backend_chain_hint), style = MaterialTheme.typography.bodySmall)
-                Text(
-                    stringResource(R.string.models_pipeline_value, profile.resolution, profile.steps) +
-                        " · " + stringResource(R.string.models_threads, profile.threads),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                if (freeBytes >= 0) {
-                    Text(
-                        stringResource(R.string.models_disk_free) + ": " + formatSize(freeBytes),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
-        }
+            )
+        )
+        refreshKey++
+    }
 
-        // ---------------------------------------------------------- Licenza
-        Card {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.models_license_heading), style = MaterialTheme.typography.titleMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // ---------------------------------------------------------- Licenza + spazio + opzioni download
+        Card(
+            shape = RoundedCornerShape(14.dp),
+            border = if (!licenseAccepted) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.models_license_heading), style = MaterialTheme.typography.titleSmall)
+                    if (freeBytes >= 0) {
+                        Badge(stringResource(R.string.models_disk_free) + ": " + formatSize(freeBytes))
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = licenseAccepted,
@@ -121,15 +161,32 @@ fun ModelsTab(
                             settings.licenseAccepted = checked
                         },
                     )
-                    Text(stringResource(R.string.models_license_accept), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.models_license_accept), style = MaterialTheme.typography.bodySmall)
                 }
-                TextButton(onClick = { showLicense = true }) { Text(stringResource(R.string.models_license_open)) }
-                Text(stringResource(R.string.models_license_notice), style = MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = { showLicense = true },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                    ) { Text(stringResource(R.string.models_license_open)) }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.models_wifi_only), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     Switch(checked = wifiOnly, onCheckedChange = { wifiOnly = it; settings.wifiOnly = it })
-                    Text(stringResource(R.string.models_wifi_only), style = MaterialTheme.typography.bodySmall)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.models_airgap), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     Switch(
                         checked = airgap,
                         onCheckedChange = { on ->
@@ -138,44 +195,138 @@ fun ModelsTab(
                             if (on) onStatus(ctx.getString(R.string.models_airgap_blocked))
                         },
                     )
-                    Text(stringResource(R.string.models_airgap), style = MaterialTheme.typography.bodySmall)
                 }
-                Button(
-                    onClick = {
-                        val started = ModelManager.enqueue(ctx, ModelCatalog.coreIdsFor(profile), wifiOnly, licenseAccepted)
-                        onStatus(
-                            ctx.getString(
-                                when {
-                                    started -> R.string.models_downloads_started
-                                    airgap -> R.string.models_airgap_blocked
-                                    else -> R.string.models_license_required
-                                }
-                            )
-                        )
-                        refreshKey++
-                    },
-                    enabled = licenseAccepted && !airgap,
-                ) { Text(stringResource(R.string.models_download_core)) }
             }
         }
 
-        // ---------------------------------------------------------- Model Manager
-        Text(stringResource(R.string.models_manager_heading), style = MaterialTheme.typography.titleMedium)
-        ModelCatalog.ENTRIES.forEach { entry ->
-            ModelRow(
-                entry = entry,
-                licenseAccepted = licenseAccepted,
-                airgap = airgap,
-                wifiOnly = wifiOnly,
-                onStatus = onStatus,
-                onChanged = { refreshKey++ },
+        // ---------------------------------------------------------- 1) SEZIONE TURBO (Consigliata)
+        ModelSectionCard(
+            title = stringResource(R.string.models_section_turbo_title),
+            description = stringResource(R.string.models_section_turbo_desc),
+            missingCount = turboMissingCount,
+            totalCount = turboEntries.size,
+            highlighted = true,
+            packButtonLabel = if (turboMissingCount > 0) stringResource(R.string.models_download_turbo) else null,
+            packButtonEnabled = licenseAccepted && !airgap && turboIds.isNotEmpty(),
+            onPackClick = { startPack(turboIds) },
+        ) {
+            turboEntries.forEach { entry ->
+                ModelRow(
+                    entry = entry,
+                    licenseAccepted = licenseAccepted,
+                    airgap = airgap,
+                    wifiOnly = wifiOnly,
+                    onStatus = onStatus,
+                    onChanged = { refreshKey++ },
+                )
+            }
+        }
+
+        // ---------------------------------------------------------- 2) SEZIONE STANDARD (Opzionale)
+        ModelSectionCard(
+            title = stringResource(R.string.models_section_standard_title),
+            description = stringResource(R.string.models_section_standard_desc),
+            missingCount = standardMissingCount,
+            totalCount = standardEntries.size,
+            highlighted = false,
+            packButtonLabel = if (standardMissingCount > 0) stringResource(R.string.models_download_standard) else null,
+            packButtonEnabled = licenseAccepted && !airgap,
+            onPackClick = { startPack(standardIds) },
+        ) {
+            standardEntries.forEach { entry ->
+                ModelRow(
+                    entry = entry,
+                    licenseAccepted = licenseAccepted,
+                    airgap = airgap,
+                    wifiOnly = wifiOnly,
+                    onStatus = onStatus,
+                    onChanged = { refreshKey++ },
+                )
+            }
+        }
+
+        // ---------------------------------------------------------- 3) ESTENSIONE EDITOR FOTO
+        ModelSectionCard(
+            title = stringResource(R.string.models_section_editor_title),
+            description = stringResource(R.string.models_section_editor_desc),
+            missingCount = editorMissingCount,
+            totalCount = editorEntries.size,
+            highlighted = false,
+            packButtonLabel = null,
+            packButtonEnabled = false,
+            onPackClick = {},
+        ) {
+            editorEntries.forEach { entry ->
+                ModelRow(
+                    entry = entry,
+                    licenseAccepted = licenseAccepted,
+                    airgap = airgap,
+                    wifiOnly = wifiOnly,
+                    onStatus = onStatus,
+                    onChanged = { refreshKey++ },
+                )
+            }
+        }
+
+        // ---------------------------------------------------------- 4) AVANZATE & INFO DISPOSITIVO
+        TextButton(
+            onClick = { showAdvanced = !showAdvanced },
+            modifier = Modifier.align(Alignment.Start),
+        ) {
+            Icon(
+                if (showAdvanced) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
             )
+            Text(
+                " " + stringResource(
+                    if (showAdvanced) R.string.models_section_advanced_hide else R.string.models_section_advanced_show
+                ),
+            )
+        }
+
+        if (showAdvanced) {
+            Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.models_hw_heading), style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "${stringResource(R.string.models_profile)}: ${profile.name} · ${profile.ramGb} GB RAM",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "Vulkan: ${yesNo(profile.vulkan)} · Hexagon: ${yesNo(profile.hexagon)}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (activeBackendBadge.isNotBlank()) {
+                        Text(
+                            stringResource(R.string.backend_active_label, "$activeBackendBadge ($activeBackendDetail)"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Text(
+                        stringResource(R.string.models_pipeline_value, profile.resolution, profile.steps) +
+                            " · " + stringResource(R.string.models_threads, profile.threads),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            advancedEntries.forEach { entry ->
+                ModelRow(
+                    entry = entry,
+                    licenseAccepted = licenseAccepted,
+                    airgap = airgap,
+                    wifiOnly = wifiOnly,
+                    onStatus = onStatus,
+                    onChanged = { refreshKey++ },
+                )
+            }
         }
     }
 
     if (showLicense) {
         AlertDialog(
             onDismissRequest = { showLicense = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text(stringResource(R.string.models_license_text_title)) },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
@@ -194,6 +345,69 @@ fun ModelsTab(
                 TextButton(onClick = { showLicense = false }) { Text(stringResource(R.string.privacy_close)) }
             },
         )
+    }
+}
+
+@Composable
+private fun ModelSectionCard(
+    title: String,
+    description: String,
+    missingCount: Int,
+    totalCount: Int,
+    highlighted: Boolean,
+    packButtonLabel: String?,
+    packButtonEnabled: Boolean,
+    onPackClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = if (highlighted) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)) else null,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (missingCount == 0) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                ) {
+                    Text(
+                        if (missingCount == 0) stringResource(R.string.models_section_ready)
+                        else stringResource(R.string.models_section_missing, missingCount, totalCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (packButtonLabel != null) {
+                if (highlighted) {
+                    Button(
+                        onClick = onPackClick,
+                        enabled = packButtonEnabled,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(packButtonLabel) }
+                } else {
+                    FilledTonalButton(
+                        onClick = onPackClick,
+                        enabled = packButtonEnabled,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(packButtonLabel) }
+                }
+            }
+            content()
+        }
     }
 }
 
@@ -224,6 +438,8 @@ private fun ModelRow(
     var state by remember(entry.id) { mutableStateOf(ModelFileState.Missing) }
     var localRefresh by remember { mutableIntStateOf(0) }
     var importing by remember { mutableStateOf(false) }
+    var showDetails by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(entry.id, info?.state, localRefresh) {
         val file = ModelCatalog.path(ctx, entry)
@@ -261,36 +477,44 @@ private fun ModelRow(
         }
     }
 
-    Card {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(entry.label, style = MaterialTheme.typography.titleSmall)
-            Text(entry.filename, style = MaterialTheme.typography.bodySmall)
-            Text(
-                stringResource(R.string.models_size_label) + ": " + formatSize(entry.size) + " · " + entry.license,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text("SHA-256: " + entry.sha256, style = MaterialTheme.typography.labelSmall)
-
-            val stateText = when (state) {
-                ModelFileState.Missing -> stringResource(R.string.models_missing)
-                ModelFileState.Partial -> stringResource(R.string.models_partial, if (pct >= 0) pct else 0)
-                ModelFileState.Verifying -> stringResource(R.string.models_verifying)
-                ModelFileState.Verified -> stringResource(R.string.models_verified)
-                ModelFileState.Checksum -> stringResource(R.string.models_checksum)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(entry.label, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        formatSize(entry.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                val stateText = when (state) {
+                    ModelFileState.Missing -> stringResource(R.string.models_missing)
+                    ModelFileState.Partial -> stringResource(R.string.models_partial, if (pct >= 0) pct else 0)
+                    ModelFileState.Verifying -> stringResource(R.string.models_verifying)
+                    ModelFileState.Verified -> stringResource(R.string.models_verified)
+                    ModelFileState.Checksum -> stringResource(R.string.models_checksum)
+                }
+                val stateColor = when (state) {
+                    ModelFileState.Verified -> MaterialTheme.colorScheme.primary
+                    ModelFileState.Checksum -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Text(stateText, color = stateColor, style = MaterialTheme.typography.labelMedium)
             }
-            val stateColor = when (state) {
-                ModelFileState.Verified -> MaterialTheme.colorScheme.primary
-                ModelFileState.Checksum -> MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }
-            Text(stateText, color = stateColor, style = MaterialTheme.typography.bodyMedium)
 
             if (running || (state == ModelFileState.Partial && pct >= 0)) {
                 if (pct in 0..100) {
-                    LinearProgressIndicator(
-                        progress = { pct / 100f },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    LinearProgressIndicator(progress = { pct / 100f }, modifier = Modifier.fillMaxWidth())
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -304,21 +528,29 @@ private fun ModelRow(
                 Text(stringResource(R.string.models_importing), style = MaterialTheme.typography.bodySmall)
             }
 
-            if (running) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        ModelManager.pause(ctx, entry.id)
-                        onStatus(ctx.getString(R.string.models_paused))
-                        localRefresh++
-                    }) { Text(stringResource(R.string.models_pause)) }
-                    OutlinedButton(onClick = {
-                        ModelManager.cancel(ctx, entry.id)
-                        onStatus(ctx.getString(R.string.models_cancelled))
-                        localRefresh++
-                    }) { Text(stringResource(R.string.models_cancel)) }
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (running) {
+                    OutlinedButton(
+                        onClick = {
+                            ModelManager.pause(ctx, entry.id)
+                            onStatus(ctx.getString(R.string.models_paused))
+                            localRefresh++
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) { Text(stringResource(R.string.models_pause)) }
+                    OutlinedButton(
+                        onClick = {
+                            ModelManager.cancel(ctx, entry.id)
+                            onStatus(ctx.getString(R.string.models_cancelled))
+                            localRefresh++
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) { Text(stringResource(R.string.models_cancel)) }
+                } else {
                     if (state != ModelFileState.Verified) {
                         Button(
                             onClick = {
@@ -335,6 +567,7 @@ private fun ModelRow(
                                 localRefresh++
                             },
                             enabled = licenseAccepted && !airgap && !importing,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         ) {
                             Text(
                                 if (state == ModelFileState.Partial) stringResource(R.string.models_resume)
@@ -342,22 +575,61 @@ private fun ModelRow(
                             )
                         }
                     }
-                    if (state == ModelFileState.Checksum || state == ModelFileState.Verified) {
-                        OutlinedButton(
-                            onClick = {
-                                localRefresh++
-                                onStatus(ctx.getString(R.string.models_verify_requested, entry.label))
-                            },
+                    OutlinedButton(
+                        onClick = { importDoc.launch(arrayOf("*/*")) },
+                        enabled = !importing,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) { Text(stringResource(R.string.models_import)) }
+
+                    if (state != ModelFileState.Missing) {
+                        TextButton(
+                            onClick = { confirmDelete = true },
                             enabled = !importing,
-                        ) { Text(stringResource(R.string.models_verify)) }
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        ) { Text(stringResource(R.string.models_delete)) }
                     }
                 }
             }
 
-            OutlinedButton(
-                onClick = { importDoc.launch(arrayOf("*/*")) },
-                enabled = !importing && !running,
-            ) { Text(stringResource(R.string.models_import)) }
+            TextButton(
+                onClick = { showDetails = !showDetails },
+                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+            ) {
+                Text(
+                    stringResource(R.string.models_details_toggle) + if (showDetails) " ▴" else " ▾",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (showDetails) {
+                Text(entry.filename, style = MaterialTheme.typography.labelSmall)
+                Text(entry.license, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("SHA-256: ${entry.sha256}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            title = { Text(stringResource(R.string.models_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.models_delete_confirm_body, entry.label)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmDelete = false
+                        ModelManager.delete(ctx, entry.id)
+                        onStatus(ctx.getString(R.string.models_deleted, entry.label))
+                        localRefresh++
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                ) { Text(stringResource(R.string.models_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }

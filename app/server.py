@@ -25,7 +25,8 @@ import isolation
 import vault
 from config import (
     AIRGAP, HOST_IP, HOST_PORT, LOGS, MODEL_CATALOG, ROOT, RUNTIME,
-    SDCPP_PORT, VARIANTS, WEB, load_settings, save_settings,
+    SDCPP_PORT, STANDARD_PACK_IDS, TURBO_PACK_IDS, VARIANTS, WEB,
+    load_settings, save_settings,
 )
 from hardware_profiler import profile as hardware_profile
 from inference_backend import SdServerBackend
@@ -362,14 +363,18 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/downloads":
             try:
                 action = str(data.get("action", "start"))
-                if action == "start_all":
-                    for mid in MODEL_CATALOG:
+                if action in ("start_all", "start_turbo"):
+                    for mid in TURBO_PACK_IDS:
+                        if missing([mid]):
+                            start_download(mid)
+                elif action == "start_standard":
+                    for mid in STANDARD_PACK_IDS:
                         if missing([mid]):
                             start_download(mid)
                 else:
                     mid = str(data.get("id", ""))
                     if mid not in MODEL_CATALOG:
-                        raise ValueError("Modello sconosciuto")
+                        raise ValueError("Unknown model")
                     if action == "start":
                         start_download(mid)
                     elif action == "pause":

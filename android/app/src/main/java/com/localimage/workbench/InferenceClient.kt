@@ -6,14 +6,12 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.SharedMemory
-import java.nio.ByteBuffer
 
 /** Richiesta di inferenza verso il processo isolato :inference. */
 data class InferenceRequest(
@@ -25,7 +23,7 @@ data class InferenceRequest(
     val seed: Long = -1L,
     val cfg: Float = 1.0f,
     val variant: String = InferenceService.VARIANT_TURBO,
-    val decoder: String = InferenceService.DECODER_VAE,
+    val decoder: String = InferenceService.DECODER_TAE,
     val refs: List<RefImage> = emptyList(),
     val maskPixels: ByteArray? = null,
     val maskWidth: Int = 0,
@@ -40,12 +38,14 @@ data class InferenceProgress(
     val total: Long,
 )
 
-/** Client della UI per InferenceService (IPC con Messenger + SharedMemory). */
+/** Client della UI per InferenceService (IPC con Messenger + SharedMemory + watchdog anti-blocco). */
 object InferenceClient {
+    private const val STARTUP_WATCHDOG_MS = 15_000L
+
     /**
      * Avvia la generazione. Le immagini di riferimento vengono passate in RAM tramite
      * SharedMemory (nessun limite Binder da 1 MB, nessun file su disco).
-     * [onLmkd] viene chiamato se il processo :inference muore (OOM/lmkd).
+     * [onLmkd] viene chiamato se il processo :inference muore (OOM/lmkd) dopo la connessione.
      */
     fun run(
         context: Context,
@@ -55,21 +55,17 @@ object InferenceClient {
         onError: (String) -> Unit,
         onLmkd: () -> Unit,
     ) {
+        val mainHandler = Handler(Looper.getMainLooper())
         var finished = false
+        var connected = false
+        var boundBinder: IBinder? = null
         lateinit var conn: ServiceConnection
         val refShms = ArrayList<SharedMemory>()
-
-        fun finish(action: () -> Unit) {
-            if (finished) return
-            finished = true
-            try {
-                context.unbindService(conn)
-            } catch (_: IllegalArgumentException) {
-            }
-            action()
-        }
-
         var maskShm: SharedMemory? = null
+
+        lateinit var deathRecipient: IBinder.DeathRecipient
+        lateinit var startupWatchdog: Runnable
+
         fun closeRefs() {
             refShms.forEach { runCatching { it.close() } }
             refShms.clear()
@@ -77,23 +73,68 @@ object InferenceClient {
             maskShm = null
         }
 
+        fun finish(action: () -> Unit) {
+            if (finished) return
+            finished = true
+            mainHandler.removeCallbacks(startupWatchdog)
+            boundBinder?.let { b ->
+                runCatching { b.unlinkToDeath(deathRecipient, 0) }
+            }
+            boundBinder = null
+            try {
+                context.unbindService(conn)
+            } catch (_: IllegalArgumentException) {
+            }
+            closeRefs()
+            action()
+        }
+
+        startupWatchdog = Runnable {
+            if (!finished && !connected) {
+                finish { onError(context.getString(R.string.error_engine_start_failed)) }
+            }
+        }
+
+        deathRecipient = IBinder.DeathRecipient {
+            mainHandler.post {
+                if (!finished) {
+                    finish { onLmkd() }
+                }
+            }
+        }
+
         conn = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {}
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                connected = true
+                mainHandler.removeCallbacks(startupWatchdog)
+                boundBinder = service
+                runCatching { service?.linkToDeath(deathRecipient, 0) }
+            }
+
             override fun onServiceDisconnected(name: ComponentName?) {
-                closeRefs()
-                finish { onLmkd() }
+                finish {
+                    if (connected) onLmkd() else onError(context.getString(R.string.error_engine_start_failed))
+                }
             }
 
             override fun onBindingDied(name: ComponentName?) {
-                closeRefs()
-                finish { onLmkd() }
+                finish {
+                    if (connected) onLmkd() else onError(context.getString(R.string.error_engine_start_failed))
+                }
+            }
+
+            override fun onNullBinding(name: ComponentName?) {
+                finish { onError(context.getString(R.string.error_engine_start_failed)) }
             }
         }
 
         val reply = Messenger(object : Handler(Looper.getMainLooper()) {
             override fun handleMessage(msg: Message) {
+                if (finished) return
+                mainHandler.removeCallbacks(startupWatchdog)
                 when (msg.what) {
                     InferenceService.MSG_PROGRESS -> {
+                        connected = true
                         val data = msg.data
                         onProgress(
                             InferenceProgress(
@@ -112,11 +153,9 @@ object InferenceClient {
                             msg.data.getParcelable(InferenceService.EXTRA_SHM)
                         }
                         val bmp = shm?.let { decodeSharedMemory(it) }
-                        closeRefs()
                         finish { onDone(bmp) }
                     }
                     InferenceService.MSG_ERROR -> {
-                        closeRefs()
                         finish { onError(msg.obj as? String ?: context.getString(R.string.error_generic)) }
                     }
                 }
@@ -188,10 +227,20 @@ object InferenceClient {
             }
             putExtra(InferenceService.EXTRA_REPLY, reply)
         }
-        context.bindService(i, conn, Context.BIND_AUTO_CREATE)
-        context.startForegroundService(i)
-        // Il servizio ha ricevuto i propri fd duplicati: chiudiamo i riferimenti locali.
-        closeRefs()
+
+        try {
+            mainHandler.postDelayed(startupWatchdog, STARTUP_WATCHDOG_MS)
+            val bound = context.bindService(i, conn, Context.BIND_AUTO_CREATE)
+            if (!bound) {
+                finish { onError(context.getString(R.string.error_engine_start_failed)) }
+                return
+            }
+            context.startForegroundService(i)
+            // Il servizio ha ricevuto i propri fd duplicati: chiudiamo i riferimenti locali.
+            closeRefs()
+        } catch (e: Exception) {
+            finish { onError(e.message ?: context.getString(R.string.error_engine_start_failed)) }
+        }
     }
 
     /** Invia Panic Wipe al processo :inference (annulla e libera il contesto nativo). */

@@ -116,7 +116,7 @@ fun OnboardingFlow(
                             settings.airgap = false
                             val started = ModelManager.enqueue(
                                 ctx,
-                                ModelCatalog.coreIdsFor(profile),
+                                ModelCatalog.turboIdsFor(profile),
                                 wifiOnly = settings.wifiOnly,
                                 licenseAccepted = licenseAccepted,
                             )
@@ -129,7 +129,7 @@ fun OnboardingFlow(
                         },
                         enabled = licenseAccepted,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(R.string.onb_download_pack)) }
+                    ) { Text(stringResource(R.string.onb_download_turbo_pack)) }
                     OutlinedButton(
                         onClick = {
                             settings.airgap = true

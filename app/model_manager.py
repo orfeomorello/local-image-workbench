@@ -130,6 +130,7 @@ def status(verify_hash: bool = False) -> list[dict]:
             "license": entry["license"],
             "required": entry["required"],
             "tier": entry["tier"],
+            "group": entry.get("group", "turbo"),
             "url": entry["url"],
         }
         if present and entry["category"] == "diffusion_models":

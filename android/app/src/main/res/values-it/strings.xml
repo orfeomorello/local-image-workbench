@@ -256,4 +256,45 @@
     <string name="onb_airgap_mode">Modalità Airgap / Offline (importa dopo)</string>
     <string name="onb_start_app">Avvia app</string>
     <string name="onb_reopen_guide">Riapri guida iniziale</string>
+
+    <!-- v0.3.0 Stabilità motore, pack Turbo/Standard & UI mobile semplificata -->
+    <string name="error_engine_start_failed">Il motore locale non si è avviato correttamente. Verifica di aver scaricato i modelli richiesti e riprova.</string>
+    <string name="error_engine_native_load">Impossibile inizializzare il motore nativo (%1$s).</string>
+    <string name="error_missing_models_list">File modello mancanti: %1$s. Scaricali nella scheda Modelli.</string>
+    <string name="missing_models_title">Modelli necessari per generare</string>
+    <string name="missing_models_body">Scarica prima i file %1$s (%2$d mancanti) nella scheda Modelli.</string>
+    <string name="go_to_models_button">Vai a Modelli</string>
+    <string name="aspect_square">Quadrata</string>
+    <string name="aspect_portrait">Verticale</string>
+    <string name="aspect_landscape">Orizzontale</string>
+    <string name="mode_turbo_short">Turbo · Veloce</string>
+    <string name="mode_standard_short">Standard · Qualità</string>
+    <string name="advanced_options_show">Opzioni avanzate</string>
+    <string name="advanced_options_hide">Nascondi opzioni avanzate</string>
+    <string name="vault_save_dialog_title">Salva nel Vault cifrato</string>
+    <string name="vault_save_dialog_body">Scegli se far auto-distruggere questa immagine in seguito (AES-256-GCM protetto da Keystore).</string>
+    <string name="vault_ttl_never">Conserva finché non elimini</string>
+    <string name="vault_ttl_5m">5 min</string>
+    <string name="vault_ttl_1h">1 ora</string>
+    <string name="vault_ttl_24h">24 ore</string>
+    <string name="models_section_turbo_title">Modalità Turbo (Consigliata)</string>
+    <string name="models_section_turbo_desc">Generazione veloce (4–8 passi). Scarica solo questi 3 file per iniziare subito.</string>
+    <string name="models_download_turbo">Scarica pack Turbo</string>
+    <string name="models_section_standard_title">Modalità Standard (Opzionale)</string>
+    <string name="models_section_standard_desc">Maggior dettaglio (20 passi) e colori RGBA completi. Riutilizza automaticamente il lettore prompt di Turbo.</string>
+    <string name="models_download_standard">Scarica extra Standard</string>
+    <string name="models_section_editor_title">Estensione Editor foto (Opzionale)</string>
+    <string name="models_section_editor_desc">Serve solo se vuoi modificare foto esistenti.</string>
+    <string name="models_section_advanced_show">File avanzati e info dispositivo</string>
+    <string name="models_section_advanced_hide">Nascondi file avanzati e info dispositivo</string>
+    <string name="models_section_ready">Pronto</string>
+    <string name="models_section_missing">%1$d di %2$d mancanti</string>
+    <string name="models_delete">Elimina</string>
+    <string name="models_delete_confirm_title">Eliminare questo modello?</string>
+    <string name="models_delete_confirm_body">Rimuovere %1$s dal dispositivo? Potrai riscaricarlo in qualsiasi momento.</string>
+    <string name="models_deleted">Eliminato: %1$s</string>
+    <string name="models_details_toggle">Dettagli</string>
+    <string name="dismiss">Chiudi</string>
+    <string name="settings_app_heading">Impostazioni app e privacy</string>
+    <string name="onb_download_turbo_pack">Scarica pack Turbo (Wi-Fi)</string>
 </resources>

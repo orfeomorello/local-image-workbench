@@ -22,6 +22,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
+enum class ModelGroup { TURBO, STANDARD, EDITOR, ADVANCED }
+
 data class ModelEntry(
     val id: String,
     val filename: String,
@@ -30,6 +32,7 @@ data class ModelEntry(
     val url: String,
     val label: String = id,
     val license: String = "Qwen Research License",
+    val group: ModelGroup = ModelGroup.TURBO,
 )
 
 /** Esito di un download/import riprendibile. */
@@ -49,63 +52,126 @@ object ModelCatalog {
             id = "dit_turbo", filename = "qwen-image-2.1-turbo-Q4_K_M.gguf", size = 4199565120,
             sha256 = "8940E8B522AF886E0C0F5AFDDF720E82DD223CB9A43580B5F61C4D740452AC20",
             url = "https://huggingface.co/unsloth/Qwen-Image-2.1-Turbo-GGUF/resolve/main/qwen-image-2.1-turbo-Q4_K_M.gguf",
-            label = "DiT Qwen-Image-2.1 Turbo Q4_K_M (default · 4–8 steps)",
+            label = "Image Generator · Turbo (4–8 steps)",
+            group = ModelGroup.TURBO,
         ),
         ModelEntry(
             id = "text_encoder_q4", filename = "Qwen3VL-8B-Instruct-Q4_K_M.gguf", size = 5027784800,
             sha256 = "67D1659BFE71B89D50B45A4AD1A9E5B997E5BB16CE5DA66A6A6167ABD569E9E2",
             url = "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/Qwen3VL-8B-Instruct-Q4_K_M.gguf",
-            label = "Qwen3-VL-8B GGUF Q4_K_M (Top / Mid · 12–16 GB)",
+            label = "Prompt Reader · Q4 (12–16 GB RAM)",
             license = "Apache-2.0",
+            group = ModelGroup.TURBO,
         ),
         ModelEntry(
             id = "text_encoder_q3", filename = "Qwen3-VL-8B-Instruct-Q3_K_M.gguf", size = 4124162912,
             sha256 = "44D2EB1ED1E96F8848A9B18C732A9E34467EA7110003C475C7B495174FB18C4C",
             url = "https://huggingface.co/unsloth/Qwen3-VL-8B-Instruct-GGUF/resolve/main/Qwen3-VL-8B-Instruct-Q3_K_M.gguf",
-            label = "Qwen3-VL-8B GGUF Q3_K_M (Entry · 8 GB)",
+            label = "Prompt Reader · Q3 Compact (8 GB RAM)",
             license = "Apache-2.0",
-        ),
-        ModelEntry(
-            id = "text_encoder_vision", filename = "mmproj-Qwen3VL-8B-Instruct-F16.gguf", size = 1159029824,
-            sha256 = "CA524100EBF825C9A870DB1C580D03879E0DA0AB2541697E2458E64891CF9D38",
-            url = "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
-            label = "Qwen3-VL-8B Vision mmproj F16 (Image Editor only)",
-            license = "Apache-2.0",
+            group = ModelGroup.TURBO,
         ),
         ModelEntry(
             id = "tae", filename = "taeqi2_1.safetensors", size = 30591264,
             sha256 = "6578B31CC5E336233A2C842EBA61B56425BBCAC97C7088705F7C7DB93291887E",
             url = "https://huggingface.co/madebyollin/taeqi2_1/resolve/main/taeqi2_1.safetensors",
-            label = "TAEQI2.1 · Lightweight AutoEncoder (fast default)",
+            label = "Fast Image Decoder · TAEQI2.1",
             license = "MIT / Qwen Research License for derivative weights",
-        ),
-        ModelEntry(
-            id = "vae", filename = "qwen_image_2.1_vae_bf16.safetensors", size = 675509688,
-            sha256 = "BB21F7473051E1AC368515DD3F2E15CD44D7A11748EE8823E1DDCA3E4876B7C9",
-            url = "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
-            label = "VAE Qwen-Image-2.1 BF16 (high fidelity / RGBA)",
+            group = ModelGroup.TURBO,
         ),
         ModelEntry(
             id = "dit_standard", filename = "qwen_image_2.1_Q4_K_M.gguf", size = 4189343904,
             sha256 = "DC956C958FBFA1D5C64EC316D7E865283D17D97A9EB332A4A74A4D63AFAAE9A5",
             url = "https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/resolve/main/qwen_image_2.1-Q4_K_M.gguf",
-            label = "DiT Qwen-Image-2.1 Q4_K_M (optional · Standard 20 steps)",
+            label = "Image Generator · Standard (20 steps)",
+            group = ModelGroup.STANDARD,
+        ),
+        ModelEntry(
+            id = "vae", filename = "qwen_image_2.1_vae_bf16.safetensors", size = 675509688,
+            sha256 = "BB21F7473051E1AC368515DD3F2E15CD44D7A11748EE8823E1DDCA3E4876B7C9",
+            url = "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
+            label = "High-Detail Image Decoder · VAE BF16 (RGBA)",
+            group = ModelGroup.STANDARD,
+        ),
+        ModelEntry(
+            id = "text_encoder_vision", filename = "mmproj-Qwen3VL-8B-Instruct-F16.gguf", size = 1159029824,
+            sha256 = "CA524100EBF825C9A870DB1C580D03879E0DA0AB2541697E2458E64891CF9D38",
+            url = "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
+            label = "Photo Vision Module · mmproj (Image Editor)",
+            license = "Apache-2.0",
+            group = ModelGroup.EDITOR,
         ),
         ModelEntry(
             id = "text_encoder_w4a8", filename = "qwen3vl_8b_w4a8.safetensors", size = 6312105364,
             sha256 = "7754425E55E7BEA2BFDE4DDE59A4CC236CB44E5EE9C215EA66EF8D47012824EB",
             url = "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/text_encoders/qwen3vl_8b_w4a8.safetensors",
-            label = "Qwen3-VL-8B W4A8 safetensors (optional · single file PC/Android)",
+            label = "Prompt Reader · W4A8 safetensors (PC/Android unified)",
+            group = ModelGroup.ADVANCED,
         ),
     )
 
     val CORE_IDS = listOf("dit_turbo", "text_encoder_q4", "vae", "tae")
+
+    /** File essenziali per iniziare subito in modalità Turbo (3 file, tarati sulla RAM del telefono). */
+    fun turboIdsFor(profile: HardwareProfile): List<String> = when (profile.tier) {
+        Tier.TOP, Tier.MID -> listOf("dit_turbo", "text_encoder_q4", "tae")
+        Tier.ENTRY -> listOf("dit_turbo", "text_encoder_q3", "tae")
+        Tier.UNSUPPORTED -> emptyList()
+    }
+
+    /** File aggiuntivi per la modalità Standard (20 step, alta qualità e RGBA). */
+    fun standardAddonIds(): List<String> = listOf("dit_standard", "vae")
+
+    /** File aggiuntivo per l'Editor fotografico (visione immagini di riferimento). */
+    fun editorAddonIds(): List<String> = listOf("text_encoder_vision")
+
+    /** File di compatibilità avanzata / alternativi alla RAM rilevata. */
+    fun advancedIdsFor(profile: HardwareProfile): List<String> = when (profile.tier) {
+        Tier.ENTRY -> listOf("text_encoder_q4", "text_encoder_w4a8")
+        else -> listOf("text_encoder_q3", "text_encoder_w4a8")
+    }
 
     fun coreIdsFor(profile: HardwareProfile): List<String> = when (profile.tier) {
         Tier.TOP -> listOf("dit_turbo", "text_encoder_q4", "vae", "tae")
         Tier.MID -> listOf("dit_turbo", "text_encoder_q4", "vae", "tae")
         Tier.ENTRY -> listOf("dit_turbo", "text_encoder_q3", "tae")
         Tier.UNSUPPORTED -> emptyList()
+    }
+
+    /** Controllo veloce (senza SHA-256) dei file mancanti su disco per la modalità selezionata. */
+    fun missingForGeneration(
+        context: Context,
+        profile: HardwareProfile,
+        variant: String,
+        forEditor: Boolean = false,
+    ): List<ModelEntry> {
+        if (profile.tier == Tier.UNSUPPORTED) return emptyList()
+        val missing = mutableListOf<ModelEntry>()
+        fun present(id: String): Boolean {
+            val e = entry(id) ?: return false
+            val f = path(context, e)
+            return f.isFile && f.length() == e.size
+        }
+
+        val ditId = if (variant == InferenceService.VARIANT_STANDARD) "dit_standard" else "dit_turbo"
+        if (!present(ditId)) entry(ditId)?.let { missing += it }
+
+        val hasAnyTe = present("text_encoder_q4") || present("text_encoder_q3") || present("text_encoder_w4a8")
+        if (!hasAnyTe) {
+            val recTe = if (profile.tier == Tier.ENTRY) "text_encoder_q3" else "text_encoder_q4"
+            entry(recTe)?.let { missing += it }
+        }
+
+        val hasAnyDecoder = present("tae") || present("vae")
+        if (!hasAnyDecoder) {
+            val recDec = if (variant == InferenceService.VARIANT_STANDARD) "vae" else "tae"
+            entry(recDec)?.let { missing += it }
+        }
+
+        if (forEditor && !present("text_encoder_w4a8") && !present("text_encoder_vision")) {
+            entry("text_encoder_vision")?.let { missing += it }
+        }
+        return missing
     }
 
     fun entry(id: String): ModelEntry? = ENTRIES.firstOrNull { it.id == id }
@@ -373,4 +439,16 @@ object ModelManager {
     }
 
     fun verifyNow(context: Context, entry: ModelEntry): Boolean = ModelCatalog.verify(context, entry)
+
+    /** Elimina un modello scaricato o parziale dal disco privato dell'app. */
+    fun delete(context: Context, id: String): Boolean {
+        WorkManager.getInstance(context).cancelUniqueWork(workName(id))
+        val entry = ModelCatalog.entry(id) ?: return false
+        val dest = ModelCatalog.path(context, entry)
+        val part = File(dest.parentFile, dest.name + ".part")
+        var removed = false
+        if (dest.isFile && dest.delete()) removed = true
+        if (part.isFile && part.delete()) removed = true
+        return removed
+    }
 }

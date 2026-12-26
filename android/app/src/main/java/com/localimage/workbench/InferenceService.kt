@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.os.Binder
 import android.os.Build
@@ -23,6 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.File
 import java.nio.ByteBuffer
 
 /**
@@ -70,6 +72,7 @@ class InferenceService : Service() {
         private const val NOTIF_ID = 1
         private const val WAKE_LOCK_TIMEOUT_MS = 15 * 60 * 1000L
 
+        @JvmStatic
         external fun nativeInit(
             modelsDir: String,
             ditFile: String,
@@ -84,6 +87,7 @@ class InferenceService : Service() {
             prefixCacheMode: String,
         ): Boolean
 
+        @JvmStatic
         external fun nativeGenerate(
             prompt: String,
             negativePrompt: String,
@@ -100,12 +104,26 @@ class InferenceService : Service() {
             strength: Float,
         ): ByteArray?
 
+        @JvmStatic
         external fun nativeCancel()
+
+        @JvmStatic
         external fun nativePanicWipe()
+
+        @JvmStatic
         external fun nativeConfigureAdspPath(nativeLibDir: String)
+
+        @JvmStatic
         external fun nativeProbeHexagon(): String
+
+        @JvmStatic
         external fun nativeProbeVulkan(minMemoryMb: Int): String
+
+        @JvmStatic
         external fun nativeBlockNetwork(): Boolean
+
+        @JvmStatic
+        external fun nativeLastError(): String
 
         @Volatile
         private var progressSink: ((String, String, Long, Long) -> Unit)? = null
@@ -131,7 +149,24 @@ class InferenceService : Service() {
     private var activeJob: Job? = null
 
     @Volatile
+    private var nativeLoaded: Boolean = false
+
+    @Volatile
+    private var nativeLoadError: String? = null
+
+    @Volatile
+    private var cancelRequested: Boolean = false
+
+    @Volatile
     private var reply: Messenger? = null
+
+    private fun startFg(notif: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -139,20 +174,28 @@ class InferenceService : Service() {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notif_channel_name), NotificationManager.IMPORTANCE_LOW)
         )
-        startForeground(NOTIF_ID, notification(getString(R.string.notif_ready), 0, 0))
-        System.loadLibrary("qwen21_sd")
-        // FastRPC per eventuale Hexagon NPU (prima del seccomp; non usa socket IP).
-        nativeConfigureAdspPath(applicationInfo.nativeLibraryDir)
-        // Isolamento di rete: da qui in poi il processo :inference non puo' aprire socket IP.
-        nativeBlockNetwork()
+        runCatching { startFg(notification(getString(R.string.notif_ready), 0, 0)) }
+        try {
+            System.loadLibrary("qwen21_sd")
+            // FastRPC per eventuale Hexagon NPU (prima del seccomp; non usa socket IP).
+            nativeConfigureAdspPath(applicationInfo.nativeLibraryDir)
+            // Isolamento di rete: da qui in poi il processo :inference non puo' aprire socket IP.
+            nativeBlockNetwork()
+            nativeLoaded = true
+        } catch (t: Throwable) {
+            nativeLoaded = false
+            nativeLoadError = "${t.javaClass.simpleName}: ${t.message ?: "native init failed"}"
+        }
         progressSink = { stage, detail, completed, total -> publishProgress(stage, detail, completed, total) }
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        nativeCancel()
-        nativePanicWipe()
+        if (nativeLoaded) {
+            runCatching { nativeCancel() }
+            runCatching { nativePanicWipe() }
+        }
         activeJob?.cancel()
         stopSelf()
     }
@@ -160,17 +203,24 @@ class InferenceService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {
-                nativeCancel()
+                cancelRequested = true
+                if (nativeLoaded) runCatching { nativeCancel() }
                 publishProgress("cancel", "", 0, 0)
             }
             ACTION_PANIC_WIPE -> {
-                nativeCancel()
-                nativePanicWipe()
+                cancelRequested = true
+                if (nativeLoaded) {
+                    runCatching { nativeCancel() }
+                    runCatching { nativePanicWipe() }
+                }
                 activeJob?.cancel()
                 reply = null
                 stopSelf()
             }
-            ACTION_GENERATE -> handleGenerate(intent)
+            ACTION_GENERATE -> {
+                runCatching { startFg(notification(getString(R.string.notif_generating), 0, 0)) }
+                handleGenerate(intent)
+            }
         }
         return START_NOT_STICKY
     }
@@ -183,14 +233,14 @@ class InferenceService : Service() {
             intent.getParcelableExtra(EXTRA_REPLY)
         }
         if (activeJob?.isActive == true) {
-            messenger?.send(Message.obtain(null, MSG_ERROR, getString(R.string.status_busy)))
+            runCatching { messenger?.send(Message.obtain(null, MSG_ERROR, getString(R.string.status_busy))) }
             return
         }
 
         val prompt = intent.getStringExtra(EXTRA_PROMPT).orEmpty()
         val negative = intent.getStringExtra(EXTRA_NEGATIVE).orEmpty()
         val variant = intent.getStringExtra(EXTRA_VARIANT) ?: VARIANT_TURBO
-        val decoder = intent.getStringExtra(EXTRA_DECODER) ?: DECODER_VAE
+        val decoder = intent.getStringExtra(EXTRA_DECODER) ?: DECODER_TAE
         val profile = HardwareProfiler.detect(this)
         val width = intent.getIntExtra(EXTRA_WIDTH, profile.resolution)
         val height = intent.getIntExtra(EXTRA_HEIGHT, width)
@@ -211,6 +261,15 @@ class InferenceService : Service() {
         }
         val inpaintStrength = intent.getFloatExtra(EXTRA_INPAINT_STRENGTH, 0.9f)
         reply = messenger
+        cancelRequested = false
+
+        if (!nativeLoaded) {
+            sendError(getString(R.string.error_engine_native_load, nativeLoadError ?: "unknown"))
+            refShms?.forEach { runCatching { it.close() } }
+            maskShm?.let { runCatching { it.close() } }
+            stopSelf()
+            return
+        }
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         val thermalStatus = pm.currentThermalStatus
@@ -233,40 +292,22 @@ class InferenceService : Service() {
                     sendError(getString(R.string.profile_unsupported_error))
                     return@launch
                 }
-                // 1) Catena acceleratori: NPU Hexagon HTP0 -> GPU Vulkan -> CPU.
-                val hexProbe = cachedHexagonProbe ?: nativeProbeHexagon().also { cachedHexagonProbe = it }
-                val vkProbe = cachedVulkanProbe ?: run {
-                    val minMb = if (profile.lowMem) 1024 else 2048
-                    nativeProbeVulkan(minMb).also { cachedVulkanProbe = it }
-                }
-                val (candidates, baseNotes) = BackendChain.plan(hexProbe, vkProbe, threads)
-                val notes = baseNotes.toMutableList()
 
+                // 0) Pre-flight: verifica che i file modello richiesti esistano davvero prima di chiamare C++.
+                val modelsDirFile = getExternalFilesDir("models") ?: File(filesDir, "models")
+                val modelsDir = modelsDirFile.absolutePath
                 val ditFile = if (variant == VARIANT_STANDARD) profile.ditStandardFile else profile.ditFile
-                val modelsDir = (getExternalFilesDir("models") ?: java.io.File(filesDir, "models")).absolutePath
                 val teCandidates = listOf(
                     profile.textEncoderFile,
                     HardwareProfiler.TEXT_ENCODER_Q3,
                     HardwareProfiler.TEXT_ENCODER_Q4,
                     HardwareProfiler.TEXT_ENCODER_W4A8,
                 ).distinct().filter { it.isNotEmpty() }
-                val teFile = teCandidates.firstOrNull { java.io.File(modelsDir, it).isFile }
+                val teFile = teCandidates.firstOrNull { File(modelsDir, it).let { f -> f.isFile && f.length() > 0L } }
                     ?: profile.textEncoderFile
 
-                val hasRefs = !refShms.isNullOrEmpty()
-                val isGgufTe = teFile.endsWith(".gguf", ignoreCase = true)
-                val visionFile = if (hasRefs && isGgufTe) {
-                    if (!java.io.File(modelsDir, profile.visionEncoderFile).isFile) {
-                        sendError(getString(R.string.error_missing_vision_mmproj))
-                        return@launch
-                    }
-                    profile.visionEncoderFile
-                } else {
-                    ""
-                }
-
-                val taePresent = java.io.File(modelsDir, profile.taeFile).isFile
-                val fullVaePresent = java.io.File(modelsDir, HardwareProfiler.FULL_VAE).isFile
+                val taePresent = File(modelsDir, profile.taeFile).let { it.isFile && it.length() > 0L }
+                val fullVaePresent = File(modelsDir, HardwareProfiler.FULL_VAE).let { it.isFile && it.length() > 0L }
                 val preferTae = decoder == DECODER_TAE || profile.vaeFile == profile.taeFile
                 val (vaeFile, useTae) = when {
                     preferTae && taePresent -> profile.taeFile to true
@@ -276,9 +317,41 @@ class InferenceService : Service() {
                     else -> profile.vaeFile to preferTae
                 }
 
+                val missingFiles = mutableListOf<String>()
+                if (!File(modelsDir, ditFile).let { it.isFile && it.length() > 0L }) missingFiles += ditFile
+                if (!File(modelsDir, teFile).let { it.isFile && it.length() > 0L }) missingFiles += teFile
+                if (!File(modelsDir, vaeFile).let { it.isFile && it.length() > 0L }) missingFiles += vaeFile
+                if (missingFiles.isNotEmpty()) {
+                    sendError(getString(R.string.error_missing_models_list, missingFiles.joinToString(", ")))
+                    return@launch
+                }
+
+                val hasRefs = !refShms.isNullOrEmpty()
+                val isGgufTe = teFile.endsWith(".gguf", ignoreCase = true)
+                val visionFile = if (hasRefs && isGgufTe) {
+                    if (!File(modelsDir, profile.visionEncoderFile).let { it.isFile && it.length() > 0L }) {
+                        sendError(getString(R.string.error_missing_vision_mmproj))
+                        return@launch
+                    }
+                    profile.visionEncoderFile
+                } else {
+                    ""
+                }
+
+                // 1) Catena acceleratori: NPU Hexagon HTP0 -> GPU Vulkan -> CPU.
+                val hexProbe = cachedHexagonProbe ?: nativeProbeHexagon().also { cachedHexagonProbe = it }
+                val vkProbe = cachedVulkanProbe ?: run {
+                    val minMb = if (profile.lowMem) 1024 else 2048
+                    nativeProbeVulkan(minMb).also { cachedVulkanProbe = it }
+                }
+                val (candidates, baseNotes) = BackendChain.plan(hexProbe, vkProbe, threads)
+                val notes = baseNotes.toMutableList()
+
                 // 2) Inizializza il contesto provando i backend in ordine (pipeline sequenziale run_once=true).
                 var activeCandidate: BackendCandidate? = null
+                var lastNativeErr = ""
                 for (candidate in candidates) {
+                    publishProgress("probe", candidate.badge, 0, 0)
                     val ok = nativeInit(
                         modelsDir, ditFile, teFile, visionFile, vaeFile, useTae,
                         candidate.id, profile.lowMem, profile.vaeTiling, threads, profile.prefixCacheMode,
@@ -287,12 +360,15 @@ class InferenceService : Service() {
                         activeCandidate = candidate
                         break
                     }
-                    notes += "${candidate.badge}: init fallito"
-                    if (candidate.id == "hexagon") cachedHexagonProbe = "hexagon_fallback|init fallito"
-                    if (candidate.id == "vulkan") cachedVulkanProbe = "vulkan_fallback|init fallito"
+                    val detailErr = runCatching { nativeLastError() }.getOrDefault("")
+                    if (detailErr.isNotBlank()) lastNativeErr = detailErr
+                    notes += "${candidate.badge}: init failed"
+                    if (candidate.id == "hexagon") cachedHexagonProbe = "hexagon_fallback|init failed"
+                    if (candidate.id == "vulkan") cachedVulkanProbe = "vulkan_fallback|init failed"
                 }
                 if (activeCandidate == null) {
-                    sendError(getString(R.string.error_load_weights))
+                    val base = getString(R.string.error_load_weights)
+                    sendError(if (lastNativeErr.isNotBlank()) "$base ($lastNativeErr)" else base)
                     return@launch
                 }
                 currentBackendBadge = activeCandidate.badge
@@ -317,7 +393,12 @@ class InferenceService : Service() {
                     refPixels, refDims, maskBytes, maskW, maskH, inpaintStrength,
                 )
                 if (rgba == null) {
-                    sendError(getString(R.string.status_cancelled))
+                    val err = runCatching { nativeLastError() }.getOrDefault("")
+                    if (cancelRequested || err.isBlank()) {
+                        sendError(getString(R.string.status_cancelled))
+                    } else {
+                        sendError("${getString(R.string.error_generic)}: $err")
+                    }
                 } else {
                     val shm = SharedMemory.create("qwen21_out", rgba.size)
                     try {
@@ -335,8 +416,8 @@ class InferenceService : Service() {
                         shm.close()
                     }
                 }
-            } catch (e: Exception) {
-                sendError(e.message ?: getString(R.string.error_generic))
+            } catch (t: Throwable) {
+                sendError(t.message ?: "${t.javaClass.simpleName}: ${getString(R.string.error_generic)}")
             } finally {
                 for (px in refPixels) px.fill(0)
                 refPixels = emptyArray()
@@ -346,7 +427,7 @@ class InferenceService : Service() {
                 refShms?.forEach { runCatching { it.close() } }
                 maskShm?.let { runCatching { it.close() } }
                 if (wakeLock.isHeld) wakeLock.release()
-                nativePanicWipe()
+                if (nativeLoaded) runCatching { nativePanicWipe() }
                 reply = null
                 notif.cancel(NOTIF_ID)
                 stopSelf()

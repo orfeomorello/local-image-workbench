@@ -13,17 +13,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -54,10 +63,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Tab 2 · Editor multi-immagine Zero-Trace:
- * - 1-3 immagini in RAM (Photo Picker o dal risultato corrente per editing iterativo)
- * - Anteprima, riordino, dimensioni, chip di modifica rapida, "Adatta a #1"
- * - Controlli avanzati richiudibili (variante, risoluzione, passi, decoder TAE/VAE, seed, CFG, negativo)
+ * Tab 2 · Editor fotografico Zero-Trace:
+ * - Avviso chiaro se mancano i modelli (incluso mmproj) con 1-tap verso Modelli
+ * - Card foto di riferimento (1–3 in RAM) + Pennello maschera
+ * - Chip rapidi + Prompt + CTA grande Applica modifica
+ * - Opzioni avanzate richiudibili
  */
 @Composable
 fun EditorTab(
@@ -70,6 +80,7 @@ fun EditorTab(
     stageStartMs: Long = 0L,
     usePrivacyKeyboard: Boolean = false,
     reusedSeedEvent: Pair<Long, Int>? = null,
+    onOpenModels: () -> Unit = {},
     onSelectHistory: (SessionItem) -> Unit = {},
     onReuseSeed: (Long) -> Unit = {},
     onGenerate: (InferenceRequest) -> Unit,
@@ -110,6 +121,10 @@ fun EditorTab(
     var showMaskDialog by remember { mutableStateOf(false) }
     val supported = profile.tier != Tier.UNSUPPORTED
 
+    val missingModels = remember(variant, busy) {
+        ModelCatalog.missingForGeneration(ctx, profile, variant, forEditor = true)
+    }
+
     LaunchedEffect(reusedSeedEvent) {
         if (reusedSeedEvent != null) seedText = reusedSeedEvent.first.toString()
     }
@@ -136,140 +151,159 @@ fun EditorTab(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.edit_heading), style = MaterialTheme.typography.titleMedium)
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                stringResource(R.string.edit_refs_header, refs.size, RefImageLoader.MAX_REFS),
-                style = MaterialTheme.typography.labelLarge,
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (missingModels.isNotEmpty()) {
+            MissingModelsCard(
+                modeName = stringResource(R.string.nav_edit),
+                missing = missingModels,
+                onOpenModels = onOpenModels,
             )
-            if (refs.isNotEmpty()) {
-                TextButton(
-                    onClick = {
-                        refs.forEach { it.wipe() }
-                        refs.clear()
-                        maskStrokes = emptyList()
-                    },
-                    enabled = !busy,
-                ) { Text(stringResource(R.string.edit_clear_all_refs)) }
-            }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = {
-                    if (refs.size >= RefImageLoader.MAX_REFS) {
-                        onStatus(ctx.getString(R.string.edit_max_refs))
-                    } else {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        // Card selezione foto (1-3 in RAM)
+        Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        stringResource(R.string.edit_refs_header, refs.size, RefImageLoader.MAX_REFS),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    if (refs.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                refs.forEach { it.wipe() }
+                                refs.clear()
+                                maskStrokes = emptyList()
+                            },
+                            enabled = !busy,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) { Text(stringResource(R.string.edit_clear_all_refs)) }
                     }
-                },
-                enabled = !busy && refs.size < RefImageLoader.MAX_REFS,
-            ) { Text(stringResource(R.string.edit_add_refs)) }
+                }
 
-            val currentBmp = activeItem?.bitmap
-            if (currentBmp != null && !currentBmp.isRecycled) {
-                OutlinedButton(
-                    onClick = {
-                        if (refs.size >= RefImageLoader.MAX_REFS) {
-                            onStatus(ctx.getString(R.string.edit_max_refs))
-                        } else {
-                            val copy = currentBmp.copy(Bitmap.Config.ARGB_8888, true)
-                            if (copy != null) refs.add(RefImage(copy))
-                        }
-                    },
-                    enabled = !busy && refs.size < RefImageLoader.MAX_REFS,
-                ) { Text(stringResource(R.string.edit_use_result_ref)) }
-            }
-        }
-        Text(stringResource(R.string.edit_refs_note), style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            if (refs.size >= RefImageLoader.MAX_REFS) {
+                                onStatus(ctx.getString(R.string.edit_max_refs))
+                            } else {
+                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                        },
+                        enabled = !busy && refs.size < RefImageLoader.MAX_REFS,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Text(" " + stringResource(R.string.edit_add_refs))
+                    }
 
-        if (refs.isNotEmpty()) {
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                refs.forEachIndexed { idx, ref ->
-                    Card {
-                        Column(
-                            modifier = Modifier.padding(6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text("#${idx + 1} · ${ref.width}×${ref.height}", style = MaterialTheme.typography.labelSmall)
-                            Image(
-                                bitmap = ref.bitmap.asImageBitmap(),
-                                contentDescription = "#${idx + 1}",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(92.dp).clickable { inspectingRef = ref },
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                if (idx > 0) {
-                                    TextButton(
-                                        onClick = {
-                                            val item = refs.removeAt(idx)
-                                            refs.add(idx - 1, item)
-                                        },
-                                        enabled = !busy,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    ) { Text("←") }
+                    val currentBmp = activeItem?.bitmap
+                    if (currentBmp != null && !currentBmp.isRecycled) {
+                        OutlinedButton(
+                            onClick = {
+                                if (refs.size >= RefImageLoader.MAX_REFS) {
+                                    onStatus(ctx.getString(R.string.edit_max_refs))
+                                } else {
+                                    val copy = currentBmp.copy(Bitmap.Config.ARGB_8888, true)
+                                    if (copy != null) refs.add(RefImage(copy))
                                 }
-                                if (idx < refs.lastIndex) {
-                                    TextButton(
-                                        onClick = {
-                                            val item = refs.removeAt(idx)
-                                            refs.add(idx + 1, item)
-                                        },
-                                        enabled = !busy,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                    ) { Text("→") }
+                            },
+                            enabled = !busy && refs.size < RefImageLoader.MAX_REFS,
+                        ) { Text(stringResource(R.string.edit_use_result_ref)) }
+                    }
+                }
+
+                if (refs.isEmpty()) {
+                    Text(
+                        stringResource(R.string.edit_refs_note),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        refs.forEachIndexed { idx, ref ->
+                            Card(shape = RoundedCornerShape(10.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text("#${idx + 1}", style = MaterialTheme.typography.labelSmall)
+                                    Image(
+                                        bitmap = ref.bitmap.asImageBitmap(),
+                                        contentDescription = "#${idx + 1}",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(84.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { inspectingRef = ref },
+                                    )
+                                    Row {
+                                        if (idx > 0) {
+                                            TextButton(
+                                                onClick = {
+                                                    val item = refs.removeAt(idx)
+                                                    refs.add(idx - 1, item)
+                                                },
+                                                enabled = !busy,
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                            ) { Text("←") }
+                                        }
+                                        if (idx < refs.lastIndex) {
+                                            TextButton(
+                                                onClick = {
+                                                    val item = refs.removeAt(idx)
+                                                    refs.add(idx + 1, item)
+                                                },
+                                                enabled = !busy,
+                                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                            ) { Text("→") }
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                if (idx == 0) maskStrokes = emptyList()
+                                                refs.remove(ref); ref.wipe()
+                                            },
+                                            enabled = !busy,
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                        ) { Text("×") }
+                                    }
                                 }
-                                TextButton(
-                                    onClick = {
-                                        if (idx == 0) maskStrokes = emptyList()
-                                        refs.remove(ref); ref.wipe()
-                                    },
-                                    enabled = !busy,
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                ) { Text("×") }
                             }
                         }
                     }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { showMaskDialog = true },
+                            enabled = !busy,
+                        ) { Text(stringResource(R.string.edit_draw_mask)) }
+                        if (maskStrokes.isNotEmpty()) {
+                            Text(
+                                stringResource(R.string.edit_mask_active, (inpaintStrength * 100).toInt()),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            TextButton(
+                                onClick = { maskStrokes = emptyList() },
+                                enabled = !busy,
+                            ) { Text(stringResource(R.string.edit_clear_mask)) }
+                        }
+                    }
                 }
             }
         }
 
-        if (refs.isNotEmpty()) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedButton(
-                    onClick = { showMaskDialog = true },
-                    enabled = !busy,
-                ) { Text(stringResource(R.string.edit_draw_mask)) }
-                if (maskStrokes.isNotEmpty()) {
-                    Text(
-                        stringResource(R.string.edit_mask_active, (inpaintStrength * 100).toInt()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    TextButton(
-                        onClick = { maskStrokes = emptyList() },
-                        enabled = !busy,
-                    ) { Text(stringResource(R.string.edit_clear_mask)) }
-                }
-            }
-        }
-
-        // Chip rapidi per operazioni frequenti
-        Text(stringResource(R.string.edit_quick_presets), style = MaterialTheme.typography.labelMedium)
+        // Chip rapidi per modifiche frequenti
         val bgPrompt = stringResource(R.string.edit_preset_bg_prompt)
         val textPrompt = stringResource(R.string.edit_preset_text_prompt)
         val stylePrompt = stringResource(R.string.edit_preset_style_prompt)
@@ -303,39 +337,92 @@ fun EditorTab(
             minLines = 3,
         )
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = rgba,
-                onCheckedChange = { on ->
-                    rgba = on
-                    if (on) decoder = InferenceService.DECODER_VAE
-                },
-            )
-            Text(stringResource(R.string.edit_rgba_label))
+        Button(
+            onClick = {
+                if (refs.isEmpty()) {
+                    onStatus(ctx.getString(R.string.edit_need_ref))
+                    return@Button
+                }
+                val base = instruction.trim()
+                val finalPrompt = if (rgba) "This is an RGBA image with transparency. $base The image has alpha channel and the background is transparent." else base
+                val cfg = cfgText.toFloatOrNull() ?: if (variant == InferenceService.VARIANT_STANDARD) 6.0f else 1.0f
+                val seed = seedText.toLongOrNull() ?: -1L
+                val effectiveDecoder = if (rgba) InferenceService.DECODER_VAE else decoder
+                val maskBytes = if (maskStrokes.isNotEmpty()) {
+                    MaskRasterizer.rasterize(maskStrokes, preset.width, preset.height)
+                } else null
+                onGenerate(
+                    InferenceRequest(
+                        prompt = finalPrompt,
+                        negativePrompt = negative.trim(),
+                        width = preset.width,
+                        height = preset.height,
+                        steps = steps,
+                        seed = seed,
+                        cfg = cfg,
+                        variant = variant,
+                        decoder = effectiveDecoder,
+                        refs = refs.toList(),
+                        maskPixels = maskBytes,
+                        maskWidth = if (maskBytes != null) preset.width else 0,
+                        maskHeight = if (maskBytes != null) preset.height else 0,
+                        inpaintStrength = inpaintStrength,
+                    )
+                )
+            },
+            enabled = !busy && instruction.isNotBlank() && refs.isNotEmpty() && supported && missingModels.isEmpty(),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+        ) {
+            Text(stringResource(R.string.edit_apply_button), style = MaterialTheme.typography.titleSmall)
         }
 
-        TextButton(onClick = { showAdvanced = !showAdvanced }) {
-            Text(stringResource(if (showAdvanced) R.string.edit_advanced_hide else R.string.edit_advanced_show))
+        if (!supported) {
+            Text(stringResource(R.string.profile_unsupported_error), color = MaterialTheme.colorScheme.error)
+        }
+
+        TextButton(
+            onClick = { showAdvanced = !showAdvanced },
+            modifier = Modifier.align(Alignment.Start),
+        ) {
+            Icon(
+                if (showAdvanced) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+            )
+            Text(
+                " " + stringResource(if (showAdvanced) R.string.advanced_options_hide else R.string.advanced_options_show),
+            )
         }
 
         if (showAdvanced) {
-            Card {
-                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = rgba,
+                            onCheckedChange = { on ->
+                                rgba = on
+                                if (on) decoder = InferenceService.DECODER_VAE
+                            },
+                        )
+                        Text(stringResource(R.string.edit_rgba_label), style = MaterialTheme.typography.bodySmall)
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = variant == InferenceService.VARIANT_TURBO,
-                            onClick = { variant = InferenceService.VARIANT_TURBO; steps = 4; cfgText = "1.0" },
-                            label = { Text(stringResource(R.string.variant_turbo)) },
+                            onClick = { variant = InferenceService.VARIANT_TURBO; steps = profile.steps; cfgText = "1.0" },
+                            label = { Text(stringResource(R.string.mode_turbo_short)) },
                         )
                         FilterChip(
                             selected = variant == InferenceService.VARIANT_STANDARD,
                             onClick = { variant = InferenceService.VARIANT_STANDARD; steps = 20; cfgText = "6.0" },
-                            label = { Text(stringResource(R.string.variant_standard)) },
+                            label = { Text(stringResource(R.string.mode_standard_short)) },
                         )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.resolution_label))
+                        Text(stringResource(R.string.resolution_label), style = MaterialTheme.typography.labelMedium)
                         Box {
                             TextButton(onClick = { resMenu = true }) { Text(preset.label) }
                             DropdownMenu(expanded = resMenu, onDismissRequest = { resMenu = false }) {
@@ -385,7 +472,7 @@ fun EditorTab(
                         OutlinedTextField(
                             value = seedText,
                             onValueChange = { v -> seedText = v.filter { it.isDigit() || it == '-' }.take(19) },
-                            label = { Text(stringResource(R.string.seed_label) + " · " + stringResource(R.string.seed_hint)) },
+                            label = { Text(stringResource(R.string.seed_label)) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
@@ -411,45 +498,6 @@ fun EditorTab(
             }
         }
 
-        Button(
-            onClick = {
-                if (refs.isEmpty()) {
-                    onStatus(ctx.getString(R.string.edit_need_ref))
-                    return@Button
-                }
-                val base = instruction.trim()
-                val finalPrompt = if (rgba) "This is an RGBA image with transparency. $base The image has alpha channel and the background is transparent." else base
-                val cfg = cfgText.toFloatOrNull() ?: if (variant == InferenceService.VARIANT_STANDARD) 6.0f else 1.0f
-                val seed = seedText.toLongOrNull() ?: -1L
-                val effectiveDecoder = if (rgba) InferenceService.DECODER_VAE else decoder
-                val maskBytes = if (maskStrokes.isNotEmpty()) {
-                    MaskRasterizer.rasterize(maskStrokes, preset.width, preset.height)
-                } else null
-                onGenerate(
-                    InferenceRequest(
-                        prompt = finalPrompt,
-                        negativePrompt = negative.trim(),
-                        width = preset.width,
-                        height = preset.height,
-                        steps = steps,
-                        seed = seed,
-                        cfg = cfg,
-                        variant = variant,
-                        decoder = effectiveDecoder,
-                        refs = refs.toList(),
-                        maskPixels = maskBytes,
-                        maskWidth = if (maskBytes != null) preset.width else 0,
-                        maskHeight = if (maskBytes != null) preset.height else 0,
-                        inpaintStrength = inpaintStrength,
-                    )
-                )
-            },
-            enabled = !busy && instruction.isNotBlank() && refs.isNotEmpty() && supported,
-        ) { Text(stringResource(R.string.edit_apply_button)) }
-        if (!supported) {
-            Text(stringResource(R.string.profile_unsupported_error), color = MaterialTheme.colorScheme.error)
-        }
-
         ResultSection(
             bitmap = activeItem?.bitmap,
             busy = busy,
@@ -473,7 +521,7 @@ fun EditorTab(
             onDismissRequest = { inspectingRef = null },
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         ) {
-            Card {
+            Card(shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("${ref.width} × ${ref.height}", style = MaterialTheme.typography.labelMedium)
                     Image(

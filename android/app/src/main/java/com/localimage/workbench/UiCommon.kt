@@ -12,22 +12,28 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,14 +44,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import kotlinx.coroutines.delay
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -138,7 +147,7 @@ tailrec fun Context.findActivity(): Activity? = when (this) {
 /** Testo localizzato per un evento di progresso del motore nativo. */
 fun progressText(ctx: Context, p: InferenceProgress): String = when (p.stage) {
     InferenceService.STAGE_BACKEND -> ctx.getString(R.string.backend_active_label, p.detail.substringAfter('|', p.detail))
-    "probe" -> ctx.getString(R.string.notif_backend, p.detail)
+    "probe" -> if (p.detail.isNotBlank()) ctx.getString(R.string.notif_backend, p.detail) else ctx.getString(R.string.status_generating)
     "sampling" -> ctx.getString(R.string.stage_sampling) + " " + ctx.getString(R.string.notif_progress, p.completed, p.total)
     "loading" -> ctx.getString(R.string.stage_loading) + " " + ctx.getString(R.string.notif_progress, p.completed, p.total)
     "cancel" -> ctx.getString(R.string.notif_cancelling)
@@ -146,7 +155,43 @@ fun progressText(ctx: Context, p: InferenceProgress): String = when (p.stage) {
     else -> ctx.getString(R.string.stage_other)
 }
 
-/** Sezione risultato condivisa: anteprima, progresso, metadata + Riusa Seed, cronologia RAM, Vault TTL, export SAF. */
+/** Card chiara quando mancano i modelli necessari per la modalità scelta, con 1-tap verso Modelli. */
+@Composable
+fun MissingModelsCard(
+    modeName: String,
+    missing: List<ModelEntry>,
+    onOpenModels: () -> Unit,
+) {
+    if (missing.isEmpty()) return
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Text(stringResource(R.string.missing_models_title), style = MaterialTheme.typography.titleSmall)
+            }
+            Text(
+                stringResource(R.string.missing_models_body, modeName, missing.size),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            missing.forEach { entry ->
+                Text("• ${entry.label}", style = MaterialTheme.typography.labelSmall)
+            }
+            FilledTonalButton(onClick = onOpenModels) {
+                Text(stringResource(R.string.go_to_models_button))
+            }
+        }
+    }
+}
+
+/** Sezione risultato condivisa: progresso pulito, anteprima, azioni rapide (Vault dialog, export, riusa seed), cronologia RAM. */
 @Composable
 fun ResultSection(
     bitmap: Bitmap?,
@@ -166,7 +211,8 @@ fun ResultSection(
 ) {
     val ctx = LocalContext.current
     val currentBitmap by rememberUpdatedState(bitmap)
-    var ttlText by remember(bitmap) { mutableStateOf("") }
+    var showSaveVaultDialog by remember { mutableStateOf(false) }
+    var selectedTtl by remember { mutableLongStateOf(0L) }
     var showExportWarning by remember { mutableStateOf(false) }
 
     // Export esplicito via SAF (CreateDocument): file NON cifrato, confermato dall'utente.
@@ -186,96 +232,135 @@ fun ResultSection(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.result_heading), style = MaterialTheme.typography.titleMedium)
-        if (activeBackend.isNotBlank() && (busy || bitmap != null)) {
-            Text(
-                stringResource(R.string.backend_active_label, activeBackend),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (busy) {
-            var nowMs by remember(busy, stageStartMs) { mutableLongStateOf(System.currentTimeMillis()) }
-            LaunchedEffect(busy, stageStartMs) {
-                while (busy) {
-                    nowMs = System.currentTimeMillis()
-                    delay(1000L)
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    var nowMs by remember(busy, stageStartMs) { mutableLongStateOf(System.currentTimeMillis()) }
+                    LaunchedEffect(busy, stageStartMs) {
+                        while (busy) {
+                            nowMs = System.currentTimeMillis()
+                            delay(1000L)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.status_generating), style = MaterialTheme.typography.titleSmall)
+                        if (activeBackend.isNotBlank()) {
+                            Badge(activeBackend)
+                        }
+                    }
+                    val p = progress
+                    if (p != null && p.total > 0) {
+                        val frac = (p.completed.toFloat() / p.total.toFloat()).coerceIn(0f, 1f)
+                        LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    val baseTxt = p?.let { progressText(ctx, it) } ?: stringResource(R.string.result_waiting)
+                    val elapsedMs = if (stageStartMs > 0L) (nowMs - stageStartMs).coerceAtLeast(0L) else 0L
+                    val etaTxt = if (p != null && p.stage == "sampling" && elapsedMs >= 1000L) {
+                        val eta = HardwareProfiler.estimateRemainingSeconds(elapsedMs, p.completed, p.total)
+                        if (eta != null) " · " + stringResource(R.string.eta_format, elapsedMs / 1000L, eta)
+                        else " · " + stringResource(R.string.elapsed_only_format, elapsedMs / 1000L)
+                    } else if (elapsedMs >= 1000L) {
+                        " · " + stringResource(R.string.elapsed_only_format, elapsedMs / 1000L)
+                    } else ""
+                    Text(baseTxt + etaTxt, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.cancel_button)) }
                 }
             }
-            val p = progress
-            if (p != null && p.total > 0) {
-                val frac = (p.completed.toFloat() / p.total.toFloat()).coerceIn(0f, 1f)
-                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-            } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            val baseTxt = p?.let { progressText(ctx, it) } ?: stringResource(R.string.result_waiting)
-            val elapsedMs = if (stageStartMs > 0L) (nowMs - stageStartMs).coerceAtLeast(0L) else 0L
-            val etaTxt = if (p != null && p.stage == "sampling" && elapsedMs >= 1000L) {
-                val eta = HardwareProfiler.estimateRemainingSeconds(elapsedMs, p.completed, p.total)
-                if (eta != null) " · " + stringResource(R.string.eta_format, elapsedMs / 1000L, eta)
-                else " · " + stringResource(R.string.elapsed_only_format, elapsedMs / 1000L)
-            } else if (elapsedMs >= 1000L) {
-                " · " + stringResource(R.string.elapsed_only_format, elapsedMs / 1000L)
-            } else ""
-            Text(baseTxt + etaTxt, style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = onCancel) { Text(stringResource(R.string.cancel_button)) }
         }
 
         if (bitmap != null && !bitmap.isRecycled) {
-            Card {
-                Image(
-                    bitmap.asImageBitmap(),
-                    contentDescription = stringResource(R.string.result_heading),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                )
-            }
-            activeItem?.let { item ->
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        stringResource(R.string.result_meta_line, item.width, item.height, item.variant, item.seed),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
+            Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Image(
+                        bitmap.asImageBitmap(),
+                        contentDescription = stringResource(R.string.result_heading),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .clip(RoundedCornerShape(12.dp)),
                     )
-                    TextButton(onClick = { onReuseSeed(item.seed) }) {
-                        Text(stringResource(R.string.reuse_seed_button))
+                    activeItem?.let { item ->
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                stringResource(R.string.result_meta_line, item.width, item.height, item.variant, item.seed),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = { onReuseSeed(item.seed) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(stringResource(R.string.reuse_seed_button))
+                            }
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Button(
+                            onClick = {
+                                selectedTtl = 0L
+                                showSaveVaultDialog = true
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.save_vault_button))
+                        }
+                        OutlinedButton(
+                            onClick = { showExportWarning = true },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(stringResource(R.string.export_png_button))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = onClearRam) {
+                            Text(stringResource(R.string.clear_ram_button))
+                        }
                     }
                 }
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                OutlinedTextField(
-                    value = ttlText,
-                    onValueChange = { v -> ttlText = v.filter { it.isDigit() }.take(7) },
-                    label = { Text(stringResource(R.string.autodestruct_label)) },
-                    singleLine = true,
-                    modifier = Modifier.width(150.dp),
-                )
-                Button(onClick = { onSaveVault(ttlText.toLongOrNull() ?: 0L) }) {
-                    Text(stringResource(R.string.save_vault_button))
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { showExportWarning = true }) {
-                    Text(stringResource(R.string.export_png_button))
-                }
-                OutlinedButton(onClick = onClearRam) { Text(stringResource(R.string.clear_ram_button)) }
-            }
         } else if (!busy) {
-            Text(placeholder, style = MaterialTheme.typography.bodyMedium)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 1.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    placeholder,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(20.dp),
+                )
+            }
         }
 
         if (history.isNotEmpty()) {
             Text(
                 stringResource(R.string.session_history_heading, history.size),
                 style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -285,6 +370,7 @@ fun ResultSection(
                     if (!item.bitmap.isRecycled) {
                         val selected = activeItem?.id == item.id
                         Card(
+                            shape = RoundedCornerShape(10.dp),
                             border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
                             modifier = Modifier.size(64.dp).clickable { onSelectHistory(item) },
                         ) {
@@ -299,19 +385,58 @@ fun ResultSection(
                 }
             }
         }
+    }
 
-        HorizontalDivider()
+    if (showSaveVaultDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveVaultDialog = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+            title = { Text(stringResource(R.string.vault_save_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(stringResource(R.string.vault_save_dialog_body), style = MaterialTheme.typography.bodySmall)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val choices = listOf(
+                            0L to R.string.vault_ttl_never,
+                            300L to R.string.vault_ttl_5m,
+                            3600L to R.string.vault_ttl_1h,
+                            86400L to R.string.vault_ttl_24h,
+                        )
+                        choices.forEach { (ttl, labelRes) ->
+                            FilterChip(
+                                selected = selectedTtl == ttl,
+                                onClick = { selectedTtl = ttl },
+                                label = { Text(stringResource(labelRes)) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showSaveVaultDialog = false
+                    onSaveVault(selectedTtl)
+                }) { Text(stringResource(R.string.confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveVaultDialog = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 
     if (showExportWarning) {
         AlertDialog(
             onDismissRequest = { showExportWarning = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text(stringResource(R.string.export_warning_title)) },
             text = { Text(stringResource(R.string.export_warning_text)) },
             confirmButton = {
                 TextButton(onClick = {
                     showExportWarning = false
-                    createDoc.launch("qwen21_" + System.currentTimeMillis() + ".png")
+                    createDoc.launch("local_image_" + System.currentTimeMillis() + ".png")
                 }) { Text(stringResource(R.string.export_confirm)) }
             },
             dismissButton = {
@@ -324,7 +449,15 @@ fun ResultSection(
 /** Piccolo badge testuale arrotondato. */
 @Composable
 fun Badge(text: String) {
-    Card {
-        Text(text, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        tonalElevation = 3.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+        )
     }
 }

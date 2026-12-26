@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -33,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -52,12 +55,13 @@ import java.util.Locale
 private fun formatDate(ts: Long): String =
     SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(ts))
 
-/** Tab 4 · Vault & Privacy: miniature cifrate, visualizzazione in RAM, crypto-shred, biometria, tastiera privata. */
+/** Tab 4 · Vault & Impostazioni Privacy: miniature cifrate, biometria, lingua, tastiera privata, RAM, Azzera sessione. */
 @Composable
 fun VaultPrivacyTab(
     vault: Vault,
     entries: List<VaultEntry>,
     settings: Settings,
+    ram: RamSnapshot,
     unlocked: Boolean,
     onUnlockedChange: (Boolean) -> Unit,
     privacyKeyboard: Boolean,
@@ -172,14 +176,26 @@ fun VaultPrivacyTab(
         prompt.authenticate(info)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // ---------------------------------------------------------- Vault cifrato
-        Card {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.privacy_vault_heading), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.privacy_vault_desc), style = MaterialTheme.typography.bodySmall)
+        Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.privacy_vault_heading), style = MaterialTheme.typography.titleMedium)
+                    Badge("${entries.size}")
+                }
+                Text(stringResource(R.string.privacy_vault_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.privacy_biometric), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     Switch(
                         checked = biometric,
                         onCheckedChange = { on ->
@@ -212,7 +228,6 @@ fun VaultPrivacyTab(
                             }
                         },
                     )
-                    Text(stringResource(R.string.privacy_biometric), style = MaterialTheme.typography.bodySmall)
                 }
 
                 if (biometric && !unlocked) {
@@ -221,11 +236,15 @@ fun VaultPrivacyTab(
                     Button(onClick = { requestUnlock() }) { Text(stringResource(R.string.privacy_unlock)) }
                 } else {
                     if (entries.isEmpty()) {
-                        Text(stringResource(R.string.privacy_vault_empty), style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            stringResource(R.string.privacy_vault_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     entries.forEach { entry ->
                         val thumb = thumbMap[entry.id]
-                        Card {
+                        Card(shape = RoundedCornerShape(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -236,7 +255,10 @@ fun VaultPrivacyTab(
                                         bitmap = thumb.asImageBitmap(),
                                         contentDescription = entry.id.take(8),
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(64.dp).clickable { openFullEntry(entry.id) },
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { openFullEntry(entry.id) },
                                     )
                                 }
                                 Column(
@@ -264,29 +286,79 @@ fun VaultPrivacyTab(
                             }
                         }
                     }
-                    Button(
-                        onClick = { confirmShredAll = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        enabled = entries.isNotEmpty(),
-                    ) { Text(stringResource(R.string.privacy_shred_all)) }
+                    if (entries.isNotEmpty()) {
+                        Button(
+                            onClick = { confirmShredAll = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        ) { Text(stringResource(R.string.privacy_shred_all)) }
+                    }
                 }
-                Text(stringResource(R.string.privacy_ttl_desc), style = MaterialTheme.typography.bodySmall)
             }
         }
 
-        // ---------------------------------------------------------- Sicurezza input e sessione
-        Card {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.privacy_security_heading), style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        // ---------------------------------------------------------- Impostazioni app e privacy
+        Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.settings_app_heading), style = MaterialTheme.typography.titleMedium)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.language_label), style = MaterialTheme.typography.bodyMedium)
+                    LanguageSelector()
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.privacy_keyboard_toggle), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     Switch(checked = privacyKeyboard, onCheckedChange = onPrivacyKeyboardChange)
-                    Text(stringResource(R.string.privacy_keyboard_toggle), style = MaterialTheme.typography.bodySmall)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(R.string.privacy_autowipe_bg), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     Switch(checked = autoWipeBg, onCheckedChange = onAutoWipeBgChange)
-                    Text(stringResource(R.string.privacy_autowipe_bg), style = MaterialTheme.typography.bodySmall)
                 }
-                Text(stringResource(R.string.privacy_hardening_note), style = MaterialTheme.typography.bodySmall)
+
+                // Spia RAM libera (spostata qui per tenere pulite le schermate principali)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val frac = (ram.availMb.toFloat() / ram.totalMb.toFloat()).coerceIn(0f, 1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            stringResource(R.string.ram_bar_label, ram.availMb / 1024f, ram.totalMb / 1024f),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        if (ram.lowMemory || ram.availMb < 3072L) {
+                            Text(
+                                stringResource(R.string.ram_bar_low_warning),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        color = if (ram.lowMemory || ram.availMb < 3072L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Text(
+                    stringResource(R.string.privacy_hardening_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 TextButton(onClick = onReopenOnboarding) {
                     Text(stringResource(R.string.onb_reopen_guide))
                 }
@@ -294,10 +366,10 @@ fun VaultPrivacyTab(
         }
 
         // ---------------------------------------------------------- Azzera sessione
-        Card {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.privacy_session_heading), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(R.string.privacy_session_desc), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.privacy_session_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = includeVault, onCheckedChange = { includeVault = it })
                     Text(stringResource(R.string.privacy_include_vault), style = MaterialTheme.typography.bodySmall)
@@ -305,6 +377,7 @@ fun VaultPrivacyTab(
                 Button(
                     onClick = { onPanicWipe(includeVault) },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.fillMaxWidth(),
                 ) { Text(stringResource(R.string.session_reset_button)) }
             }
         }
@@ -313,6 +386,7 @@ fun VaultPrivacyTab(
     if (confirmShredAll) {
         AlertDialog(
             onDismissRequest = { confirmShredAll = false },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
             title = { Text(stringResource(R.string.privacy_shred_all_confirm_title)) },
             text = { Text(stringResource(R.string.privacy_shred_all_confirm_text)) },
             confirmButton = {
@@ -336,7 +410,7 @@ fun VaultPrivacyTab(
             onDismissRequest = { closeViewer() },
             properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         ) {
-            Card {
+            Card(shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.privacy_vault_opened), style = MaterialTheme.typography.bodySmall)
                     Image(

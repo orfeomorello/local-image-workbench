@@ -474,7 +474,7 @@ function renderStatus(s) {
   $("setOutputDir").value = s.settings.output_dir || "";
   $("isolationNote").textContent = s.isolation.note || "";
 
-  $("modelList").innerHTML = s.models.map((m) => {
+  function renderModelRow(m) {
     const tk = tasks[m.id];
     const statusTxt = m.present
       ? (m.sha256_ok ? t("models.verified") : t("models.checksum"))
@@ -506,7 +506,47 @@ function renderStatus(s) {
       <div class="sub">SHA-256 ${m.sha256}</div>
       ${layout}${dl}
     </div>`;
-  }).join("");
+  }
+
+  const turboModels = s.models.filter((m) => (m.group || "turbo") === "turbo");
+  const standardModels = s.models.filter((m) => m.group === "standard");
+  const turboMissing = turboModels.filter((m) => m.required && !(m.present && m.sha256_ok)).length;
+  const standardMissing = standardModels.filter((m) => m.id === "dit_standard" && !(m.present && m.sha256_ok)).length;
+
+  $("modelList").innerHTML = `
+    <div class="model-section model-section-primary">
+      <div class="section-head">
+        <div>
+          <h3>${t("models.section_turbo_title")}</h3>
+          <p class="license">${t("models.section_turbo_desc")}</p>
+        </div>
+        <span class="badge ${turboMissing === 0 ? "ok" : "warn"}">${turboMissing === 0 ? t("models.section_ready") : t("models.section_missing", { count: turboMissing })}</span>
+      </div>
+      ${turboMissing > 0 ? `<div class="dl-actions" style="margin-bottom:10px"><button class="btn primary" style="width:auto" data-pack="start_turbo">${t("models.download_turbo")}</button></div>` : ""}
+      <div class="models">${turboModels.map(renderModelRow).join("")}</div>
+    </div>
+    <div class="model-section">
+      <div class="section-head">
+        <div>
+          <h3>${t("models.section_standard_title")}</h3>
+          <p class="license">${t("models.section_standard_desc")}</p>
+        </div>
+        <span class="badge ${standardMissing === 0 ? "ok" : ""}">${standardMissing === 0 ? t("models.section_ready") : t("models.section_optional")}</span>
+      </div>
+      ${standardMissing > 0 ? `<div class="dl-actions" style="margin-bottom:10px"><button class="btn" style="width:auto" data-pack="start_standard">${t("models.download_standard")}</button></div>` : ""}
+      <div class="models">${standardModels.map(renderModelRow).join("")}</div>
+    </div>
+  `;
+
+  document.querySelectorAll("[data-pack]").forEach((b) => {
+    b.onclick = async () => {
+      try {
+        await api("/api/downloads", { method: "POST", body: JSON.stringify({ action: b.dataset.pack }) });
+        toast(t("toast.downloads_started"));
+        refreshStatus();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
 
   document.querySelectorAll("[data-dl]").forEach((b) => {
     b.onclick = async () => {
@@ -746,7 +786,7 @@ function wire() {
   $("onbDownload").onclick = async () => {
     if (!$("onbLicense").checked) { toast(t("models.license_accept"), true); return; }
     await updateSetting({ license_accepted: true });
-    await api("/api/downloads", { method: "POST", body: JSON.stringify({ action: "start_all" }) });
+    await api("/api/downloads", { method: "POST", body: JSON.stringify({ action: "start_turbo" }) });
     try { localStorage.setItem("qwen21_onboarded", "1"); } catch {}
     $("onboardingModal").classList.add("hidden");
     toast(t("toast.downloads_started"));
@@ -760,7 +800,7 @@ function wire() {
   $("licenseAccepted").onchange = (e) => updateSetting({ license_accepted: e.target.checked });
   $("autoDownload").onchange = (e) => updateSetting({ auto_download: e.target.checked });
   $("downloadAll").onclick = () => api("/api/downloads", {
-    method: "POST", body: JSON.stringify({ action: "start_all" }),
+    method: "POST", body: JSON.stringify({ action: "start_turbo" }),
   }).then(() => { toast(t("toast.downloads_started")); refreshStatus(); })
     .catch((e) => toast(e.message, true));
 

@@ -5,11 +5,15 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.view.View
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,9 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -29,12 +35,14 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -43,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -123,8 +133,9 @@ class MainActivity : FragmentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = androidx.compose.ui.graphics.Color(0xFF0D1016),
-                    surface = androidx.compose.ui.graphics.Color(0xFF11161F),
+                    background = Color(0xFF0D1016),
+                    surface = Color(0xFF141A24),
+                    surfaceVariant = Color(0xFF1C2432),
                 )
             ) {
                 LocalImageWorkbenchApp(profile, notice)
@@ -140,13 +151,12 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
     val ctx = LocalContext.current
     val settings = remember { Settings(ctx) }
     val vault = remember { Vault(ctx) }
+    val keyboardController = remember { PrivacyKeyboardController() }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
     var profile by remember { mutableStateOf(initialProfile) }
-    var notice by remember { mutableStateOf(initialNotice) }
-    var status by remember {
-        mutableStateOf(
-            ctx.getString(R.string.status_profile, initialProfile.name, initialProfile.ramGb, initialProfile.vulkan.toString())
-        )
-    }
+    var bannerText by remember { mutableStateOf(initialNotice) }
+    var bannerIsError by remember { mutableStateOf(initialNotice != null) }
     var onboardingDone by remember { mutableStateOf(settings.onboardingDone) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<InferenceProgress?>(null) }
@@ -176,11 +186,25 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
         mutableStateOf(ctx.getString(R.string.backend_not_yet_probed))
     }
 
+    fun showMessage(msg: String, isError: Boolean = false) {
+        bannerText = msg
+        bannerIsError = isError
+    }
+
     LaunchedEffect(busy, tab) {
         while (true) {
             ram = HardwareProfiler.currentRam(ctx)
             delay(if (busy) 2000L else 5000L)
         }
+    }
+
+    // Chiude automaticamente la Tastiera Privata cambiando scheda o dopo Azzera sessione.
+    LaunchedEffect(tab, resetKey, privacyKeyboard) {
+        keyboardController.dismiss()
+    }
+
+    BackHandler(enabled = keyboardController.isOpen) {
+        keyboardController.dismiss()
     }
 
     fun clearAllSessionBitmaps() {
@@ -205,6 +229,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
     DisposableEffect(lifecycleOwner, autoWipeBg, busy) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
+                keyboardController.dismiss()
                 if (settings.vaultBiometric) vaultUnlocked = false
                 if (autoWipeBg && !busy) {
                     clearAllSessionBitmaps()
@@ -230,8 +255,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                 val msg = ctx.getString(
                     if (thermal >= PowerManager.THERMAL_STATUS_CRITICAL) R.string.thermal_critical else R.string.thermal_severe
                 )
-                status = msg
-                notice = msg
+                showMessage(msg, isError = true)
             }
         }
         pm.addThermalStatusListener(ctx.mainExecutor, listener)
@@ -244,7 +268,9 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
 
     fun launchInference(request: InferenceRequest) {
         if (busy) return
+        keyboardController.dismiss()
         busy = true
+        bannerText = null
         ram = HardwareProfiler.currentRam(ctx)
         val resolvedSeed = if (request.seed < 0L) {
             SecureRandom().nextInt(Int.MAX_VALUE - 1).toLong() + 1L
@@ -256,7 +282,6 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
         currentStage = "probe"
         stageStartMs = System.currentTimeMillis()
         progress = InferenceProgress("probe", "", 0, 0)
-        status = ctx.getString(R.string.status_generating)
         InferenceClient.run(
             context = ctx,
             request = effectiveRequest,
@@ -270,7 +295,6 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                     stageStartMs = System.currentTimeMillis()
                 }
                 progress = p
-                status = progressText(ctx, p)
             },
             onDone = { bmp ->
                 busy = false
@@ -294,16 +318,16 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                         wipeBitmap(evicted.bitmap)
                     }
                     activeItem = item
-                    status = ctx.getString(R.string.status_completed)
+                    showMessage(ctx.getString(R.string.status_completed), isError = false)
                 } else {
-                    status = ctx.getString(R.string.status_decode_failed)
+                    showMessage(ctx.getString(R.string.status_decode_failed), isError = true)
                 }
             },
             onError = { msg ->
                 busy = false
                 progress = null
                 stageStartMs = 0L
-                status = msg
+                showMessage(msg, isError = true)
             },
             onLmkd = {
                 busy = false
@@ -313,16 +337,27 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                 if (down != null) {
                     profile = down
                     settings.profileOverride = down.overrideLabel
-                    val msg = ctx.getString(R.string.lmkd_downgraded, down.name, down.resolution)
-                    status = msg
-                    notice = msg
+                    showMessage(ctx.getString(R.string.lmkd_downgraded, down.name, down.resolution), isError = true)
                 } else {
-                    val msg = ctx.getString(R.string.lmkd_no_further_downgrade)
-                    status = msg
-                    notice = msg
+                    showMessage(ctx.getString(R.string.lmkd_no_further_downgrade), isError = true)
                 }
             },
         )
+    }
+
+    fun cancelInference() {
+        InferenceClient.cancel(ctx)
+        showMessage(ctx.getString(R.string.status_cancelling), isError = false)
+        // Safety fallback: sblocca la UI se il servizio non risponde entro 5s.
+        mainHandler.postDelayed({
+            if (busy) {
+                InferenceClient.panicWipe(ctx)
+                busy = false
+                progress = null
+                stageStartMs = 0L
+                showMessage(ctx.getString(R.string.status_cancelled), isError = false)
+            }
+        }, 5000L)
     }
 
     fun saveToVault(ttlSeconds: Long) {
@@ -337,20 +372,22 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
             thumb.fill(0)
         }
         refreshVault()
-        status = if (ttlSeconds > 0) {
+        val msg = if (ttlSeconds > 0) {
             ctx.getString(R.string.status_saved_vault_ttl, ttlSeconds)
         } else {
             ctx.getString(R.string.status_saved_vault)
         }
+        showMessage(msg, isError = false)
     }
 
     fun reuseSeed(seed: Long) {
         seedSeq++
         reusedSeedEvent = seed to seedSeq
-        status = ctx.getString(R.string.seed_reused_status, seed)
+        showMessage(ctx.getString(R.string.seed_reused_status, seed), isError = false)
     }
 
     fun panicWipe(includeVault: Boolean) {
+        keyboardController.dismiss()
         InferenceClient.panicWipe(ctx)
         clearAllSessionBitmaps()
         busy = false
@@ -361,9 +398,9 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
             val count = vault.listEntries().size
             vault.shredAll()
             refreshVault()
-            status = ctx.getString(R.string.session_reset_vault, count)
+            showMessage(ctx.getString(R.string.session_reset_vault, count), isError = false)
         } else {
-            status = ctx.getString(R.string.session_reset_ram)
+            showMessage(ctx.getString(R.string.session_reset_ram), isError = false)
         }
     }
 
@@ -375,196 +412,204 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
             onPrivacyKeyboardChange = { privacyKeyboard = it; settings.privacyKeyboard = it },
             onFinish = { msg ->
                 onboardingDone = true
-                if (msg != null) status = msg
+                if (msg != null) showMessage(msg, isError = false)
             },
         )
         return
     }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    icon = { Icon(Icons.Filled.Create, contentDescription = stringResource(R.string.nav_t2i)) },
-                    label = { Text(stringResource(R.string.nav_t2i)) },
-                )
-                NavigationBarItem(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    icon = { Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.nav_edit)) },
-                    label = { Text(stringResource(R.string.nav_edit)) },
-                )
-                NavigationBarItem(
-                    selected = tab == 2,
-                    onClick = { tab = 2 },
-                    icon = { Icon(Icons.Filled.Build, contentDescription = stringResource(R.string.nav_models)) },
-                    label = { Text(stringResource(R.string.nav_models)) },
-                )
-                NavigationBarItem(
-                    selected = tab == 3,
-                    onClick = { tab = 3 },
-                    icon = { Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.nav_vault)) },
-                    label = { Text(stringResource(R.string.nav_vault)) },
-                )
-            }
-        },
-    ) { innerPadding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-                    Text(stringResource(R.string.app_subtitle), style = MaterialTheme.typography.bodySmall)
-                }
-                LanguageSelector()
-                Button(
-                    onClick = {
-                        panicIncludeVault = false
-                        showPanicDialog = true
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.top_reset_btn))
-                    Text(" " + stringResource(R.string.top_reset_btn), style = MaterialTheme.typography.labelMedium)
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Badge(profile.name)
-                Badge(activeBackendBadge)
-                Badge(stringResource(R.string.top_zero_trace))
-                Badge(getString(R.string.badge_threads, profile.threads))
-            }
-
-            // Spia RAM libera
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val frac = (ram.availMb.toFloat() / ram.totalMb.toFloat()).coerceIn(0f, 1f)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        stringResource(R.string.ram_bar_label, ram.availMb / 1024f, ram.totalMb / 1024f),
-                        style = MaterialTheme.typography.labelSmall,
+    CompositionLocalProvider(LocalPrivacyKeyboard provides keyboardController) {
+        Scaffold(
+            bottomBar = {
+                if (keyboardController.isOpen) {
+                    InAppPrivacyKeyboard(
+                        fieldLabel = keyboardController.label,
+                        text = keyboardController.text,
+                        onTextChange = { keyboardController.applyText(it) },
+                        allowNewline = keyboardController.allowNewline,
+                        onClose = { keyboardController.dismiss() },
                     )
-                    if (ram.lowMemory || ram.availMb < 3072L) {
-                        Text(
-                            stringResource(R.string.ram_bar_low_warning),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error,
+                } else {
+                    NavigationBar {
+                        NavigationBarItem(
+                            selected = tab == 0,
+                            onClick = { tab = 0 },
+                            icon = { Icon(Icons.Filled.Create, contentDescription = stringResource(R.string.nav_t2i)) },
+                            label = { Text(stringResource(R.string.nav_t2i)) },
+                        )
+                        NavigationBarItem(
+                            selected = tab == 1,
+                            onClick = { tab = 1 },
+                            icon = { Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.nav_edit)) },
+                            label = { Text(stringResource(R.string.nav_edit)) },
+                        )
+                        NavigationBarItem(
+                            selected = tab == 2,
+                            onClick = { tab = 2 },
+                            icon = { Icon(Icons.Filled.Build, contentDescription = stringResource(R.string.nav_models)) },
+                            label = { Text(stringResource(R.string.nav_models)) },
+                        )
+                        NavigationBarItem(
+                            selected = tab == 3,
+                            onClick = { tab = 3 },
+                            icon = { Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.nav_vault)) },
+                            label = { Text(stringResource(R.string.nav_vault)) },
                         )
                     }
                 }
-                LinearProgressIndicator(
-                    progress = { frac },
-                    color = if (ram.lowMemory || ram.availMb < 3072L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            },
+        ) { innerPadding ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                // Header compatto e pulito
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth(),
-                )
-            }
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Badge(activeBackendBadge)
+                            Badge(stringResource(R.string.top_zero_trace))
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            keyboardController.dismiss()
+                            panicIncludeVault = false
+                            showPanicDialog = true
+                        },
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.top_reset_btn))
+                        Text(" " + stringResource(R.string.top_reset_btn), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
 
-            notice?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            val profileWarning = profile.warning
-            if (profileWarning != null) {
-                Text(profileWarning, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
-            }
+                // Banner di stato / errore sempre visibile in alto e richiudibile
+                bannerText?.let { msg ->
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (bannerIsError) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                            },
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (bannerIsError) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { bannerText = null }) {
+                                Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dismiss))
+                            }
+                        }
+                    }
+                }
 
-            when (tab) {
-                0 -> key(resetKey) {
-                    TextToImageTab(
+                when (tab) {
+                    0 -> key(resetKey) {
+                        TextToImageTab(
+                            profile = profile,
+                            activeItem = activeItem,
+                            history = sessionHistory,
+                            busy = busy,
+                            progress = progress,
+                            activeBackend = activeBackendBadge,
+                            stageStartMs = stageStartMs,
+                            usePrivacyKeyboard = privacyKeyboard,
+                            reusedSeedEvent = reusedSeedEvent,
+                            onOpenModels = { tab = 2 },
+                            onSelectHistory = { activeItem = it },
+                            onReuseSeed = ::reuseSeed,
+                            onGenerate = ::launchInference,
+                            onCancel = ::cancelInference,
+                            onClearRam = {
+                                clearActiveFromRam()
+                                showMessage(ctx.getString(R.string.status_cleared_ram), isError = false)
+                            },
+                            onSaveVault = ::saveToVault,
+                            onExportResult = { ok ->
+                                showMessage(ctx.getString(if (ok) R.string.export_done else R.string.export_failed), isError = !ok)
+                            },
+                        )
+                    }
+                    1 -> key(resetKey) {
+                        EditorTab(
+                            profile = profile,
+                            activeItem = activeItem,
+                            history = sessionHistory,
+                            busy = busy,
+                            progress = progress,
+                            activeBackend = activeBackendBadge,
+                            stageStartMs = stageStartMs,
+                            usePrivacyKeyboard = privacyKeyboard,
+                            reusedSeedEvent = reusedSeedEvent,
+                            onOpenModels = { tab = 2 },
+                            onSelectHistory = { activeItem = it },
+                            onReuseSeed = ::reuseSeed,
+                            onGenerate = ::launchInference,
+                            onCancel = ::cancelInference,
+                            onClearRam = {
+                                clearActiveFromRam()
+                                showMessage(ctx.getString(R.string.status_cleared_ram), isError = false)
+                            },
+                            onSaveVault = ::saveToVault,
+                            onExportResult = { ok ->
+                                showMessage(ctx.getString(if (ok) R.string.export_done else R.string.export_failed), isError = !ok)
+                            },
+                            onStatus = { showMessage(it, isError = false) },
+                        )
+                    }
+                    2 -> ModelsTab(
                         profile = profile,
-                        activeItem = activeItem,
-                        history = sessionHistory,
-                        busy = busy,
-                        progress = progress,
-                        activeBackend = activeBackendBadge,
-                        stageStartMs = stageStartMs,
-                        usePrivacyKeyboard = privacyKeyboard,
-                        reusedSeedEvent = reusedSeedEvent,
-                        onSelectHistory = { activeItem = it },
-                        onReuseSeed = ::reuseSeed,
-                        onGenerate = ::launchInference,
-                        onCancel = {
-                            InferenceClient.cancel(ctx)
-                            status = ctx.getString(R.string.status_cancelling)
-                        },
-                        onClearRam = {
-                            clearActiveFromRam()
-                            status = ctx.getString(R.string.status_cleared_ram)
-                        },
-                        onSaveVault = ::saveToVault,
-                        onExportResult = { ok ->
-                            status = ctx.getString(if (ok) R.string.export_done else R.string.export_failed)
-                        },
+                        settings = settings,
+                        activeBackendBadge = activeBackendBadge,
+                        activeBackendDetail = activeBackendDetail,
+                        onStatus = { showMessage(it, isError = false) },
+                    )
+                    else -> VaultPrivacyTab(
+                        vault = vault,
+                        entries = vaultEntries,
+                        settings = settings,
+                        ram = ram,
+                        unlocked = vaultUnlocked,
+                        onUnlockedChange = { vaultUnlocked = it },
+                        privacyKeyboard = privacyKeyboard,
+                        onPrivacyKeyboardChange = { privacyKeyboard = it; settings.privacyKeyboard = it },
+                        autoWipeBg = autoWipeBg,
+                        onAutoWipeBgChange = { autoWipeBg = it; settings.autoWipeBackground = it },
+                        onReopenOnboarding = { onboardingDone = false },
+                        onVaultChanged = ::refreshVault,
+                        onPanicWipe = ::panicWipe,
+                        onStatus = { showMessage(it, isError = false) },
                     )
                 }
-                1 -> key(resetKey) {
-                    EditorTab(
-                        profile = profile,
-                        activeItem = activeItem,
-                        history = sessionHistory,
-                        busy = busy,
-                        progress = progress,
-                        activeBackend = activeBackendBadge,
-                        stageStartMs = stageStartMs,
-                        usePrivacyKeyboard = privacyKeyboard,
-                        reusedSeedEvent = reusedSeedEvent,
-                        onSelectHistory = { activeItem = it },
-                        onReuseSeed = ::reuseSeed,
-                        onGenerate = ::launchInference,
-                        onCancel = {
-                            InferenceClient.cancel(ctx)
-                            status = ctx.getString(R.string.status_cancelling)
-                        },
-                        onClearRam = {
-                            clearActiveFromRam()
-                            status = ctx.getString(R.string.status_cleared_ram)
-                        },
-                        onSaveVault = ::saveToVault,
-                        onExportResult = { ok ->
-                            status = ctx.getString(if (ok) R.string.export_done else R.string.export_failed)
-                        },
-                        onStatus = { status = it },
-                    )
-                }
-                2 -> ModelsTab(
-                    profile = profile,
-                    settings = settings,
-                    activeBackendBadge = activeBackendBadge,
-                    activeBackendDetail = activeBackendDetail,
-                    onStatus = { status = it },
-                )
-                else -> VaultPrivacyTab(
-                    vault = vault,
-                    entries = vaultEntries,
-                    settings = settings,
-                    unlocked = vaultUnlocked,
-                    onUnlockedChange = { vaultUnlocked = it },
-                    privacyKeyboard = privacyKeyboard,
-                    onPrivacyKeyboardChange = { privacyKeyboard = it; settings.privacyKeyboard = it },
-                    autoWipeBg = autoWipeBg,
-                    onAutoWipeBgChange = { autoWipeBg = it; settings.autoWipeBackground = it },
-                    onReopenOnboarding = { onboardingDone = false },
-                    onVaultChanged = ::refreshVault,
-                    onPanicWipe = ::panicWipe,
-                    onStatus = { status = it },
-                )
             }
-
-            HorizontalDivider()
-            Text(status, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                stringResource(R.string.vault_count, vaultEntries.size),
-                style = MaterialTheme.typography.bodySmall,
-            )
         }
     }
 
@@ -603,11 +648,6 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
             },
         )
     }
-}
-
-@Composable
-private fun getString(resId: Int, vararg args: Any): String {
-    return LocalContext.current.getString(resId, *args)
 }
 
 @Composable

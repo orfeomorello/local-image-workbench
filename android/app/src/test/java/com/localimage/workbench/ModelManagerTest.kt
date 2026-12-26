@@ -206,7 +206,13 @@ class ModelManagerTest {
         assertEquals("8940E8B522AF886E0C0F5AFDDF720E82DD223CB9A43580B5F61C4D740452AC20", turbo.sha256)
         assertTrue(ModelCatalog.entry("dit_standard") != null)
         assertTrue(ModelCatalog.entry("tae") != null)
-        assertEquals("MODEL_CATALOG", "MODEL_CATALOG")
+
+        val top = HardwareProfiler.profileFor(16, vulkan = true, hexagon = false)
+        val entry = HardwareProfiler.profileFor(8, vulkan = true, hexagon = false)
+        assertEquals(listOf("dit_turbo", "text_encoder_q4", "tae"), ModelCatalog.turboIdsFor(top))
+        assertEquals(listOf("dit_turbo", "text_encoder_q3", "tae"), ModelCatalog.turboIdsFor(entry))
+        assertEquals(listOf("dit_standard", "vae"), ModelCatalog.standardAddonIds())
+        assertEquals(listOf("text_encoder_vision"), ModelCatalog.editorAddonIds())
     }
 
     @Test

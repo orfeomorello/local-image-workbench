@@ -1,6 +1,11 @@
-# Keep JNI native methods and native -> Kotlin callbacks
+# Keep JNI native methods and native -> Kotlin callbacks on InferenceService
+-keep class com.localimage.workbench.InferenceService {
+    public static *** native*(...);
+    public static void onNativeProgress(java.lang.String, java.lang.String, long, long);
+}
 -keepclassmembers class com.localimage.workbench.InferenceService {
     @androidx.annotation.Keep <methods>;
+    native <methods>;
     public static void onNativeProgress(java.lang.String, java.lang.String, long, long);
 }
 -keepclassmembers class com.localimage.workbench.InferenceService$Companion {

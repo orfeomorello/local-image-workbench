@@ -36,7 +36,7 @@ SIGMAS_TURBO = [
 MODEL_CATALOG = {
     "dit_turbo": {
         "id": "dit_turbo",
-        "label": "DiT Qwen-Image-2.1 Turbo Q4_K_M (default · 8 steps)",
+        "label": "Image Generator · Turbo Q4_K_M (default · 8 steps)",
         "category": "diffusion_models",
         "filename": "qwen-image-2.1-turbo-Q4_K_M.gguf",
         "source_dir": "UNET",
@@ -46,10 +46,11 @@ MODEL_CATALOG = {
         "license": "Qwen Research License (research / non-commercial use)",
         "required": True,
         "tier": "core",
+        "group": "turbo",
     },
     "text_encoder": {
         "id": "text_encoder",
-        "label": "Qwen3-VL-8B W4A8 (text + vision)",
+        "label": "Prompt & Vision Reader · Qwen3-VL-8B W4A8",
         "category": "text_encoders",
         "filename": "qwen3vl_8b_w4a8.safetensors",
         "source_dir": "Text-encoder",
@@ -59,10 +60,11 @@ MODEL_CATALOG = {
         "license": "Qwen Research License (research / non-commercial use)",
         "required": True,
         "tier": "core",
+        "group": "turbo",
     },
     "vae": {
         "id": "vae",
-        "label": "VAE Qwen-Image-2.1 BF16 (RGBA)",
+        "label": "Image Decoder · VAE BF16 (high fidelity / RGBA)",
         "category": "vae",
         "filename": "qwen_image_2.1_vae_bf16.safetensors",
         "source_dir": "VAE",
@@ -72,10 +74,11 @@ MODEL_CATALOG = {
         "license": "Qwen Research License (research / non-commercial use)",
         "required": True,
         "tier": "core",
+        "group": "turbo",
     },
     "tae": {
         "id": "tae",
-        "label": "TAEQI2.1 · Lightweight AutoEncoder (optional · fast preview)",
+        "label": "Fast Decoder · TAEQI2.1 (optional · fast preview)",
         "category": "vae",
         "filename": "taeqi2_1.safetensors",
         "source_dir": "TAE",
@@ -85,10 +88,11 @@ MODEL_CATALOG = {
         "license": "MIT / Qwen Research License for derivative weights",
         "required": False,
         "tier": "optional",
+        "group": "turbo",
     },
     "dit_standard": {
         "id": "dit_standard",
-        "label": "DiT Qwen-Image-2.1 Q4_K_M (optional · Standard 20 steps)",
+        "label": "Image Generator · Standard Q4_K_M (optional · 20 steps)",
         "category": "diffusion_models",
         "filename": "qwen_image_2.1_Q4_K_M.gguf",
         "source_dir": "UNET",
@@ -98,10 +102,11 @@ MODEL_CATALOG = {
         "license": "Qwen Research License (research / non-commercial use)",
         "required": False,
         "tier": "optional",
+        "group": "standard",
     },
     "lora_turbo": {
         "id": "lora_turbo",
-        "label": "↳ LoRA Turbo 8-step (optional · for Standard DiT only)",
+        "label": "↳ Turbo LoRA 8-step (optional · speeds up Standard DiT)",
         "category": "loras",
         "filename": "qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors",
         "source_dir": "LoRA",
@@ -111,8 +116,12 @@ MODEL_CATALOG = {
         "license": "Qwen Research License (research / non-commercial use)",
         "required": False,
         "tier": "optional",
+        "group": "standard",
     },
 }
+
+TURBO_PACK_IDS = ["dit_turbo", "text_encoder", "vae", "tae"]
+STANDARD_PACK_IDS = ["dit_standard", "text_encoder", "vae"]
 
 VARIANTS = {
     "turbo": {

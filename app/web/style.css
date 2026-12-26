@@ -140,4 +140,29 @@ a { color: var(--accent); }
 }
 @keyframes wipe-spin { to { transform: rotate(360deg); } }
 
+.model-section {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 14px;
+  margin-bottom: 16px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.model-section-primary {
+  border-color: rgba(96, 165, 250, 0.35);
+}
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.section-head h3 {
+  margin: 0 0 4px 0;
+  font-size: 1rem;
+}
+.section-head .license {
+  margin: 0;
+}
+
 @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }

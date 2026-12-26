@@ -49,6 +49,7 @@ std::mutex g_ctx_mutex;
 sd_ctx_t* g_ctx = nullptr;
 bool g_vae_tiling = true;
 bool g_use_tae = false;
+std::string g_last_error;
 std::atomic<bool> g_cancel{false};
 std::atomic<bool> g_generating{false};
 std::atomic<bool> g_pending_wipe{false};
@@ -281,6 +282,7 @@ Java_com_localimage_workbench_InferenceService_nativeInit(
     free_ctx_locked();
     g_cancel.store(false);
     g_pending_wipe.store(false);
+    g_last_error.clear();
     g_vae_tiling = vaeTiling == JNI_TRUE;
     g_use_tae = (useTae == JNI_TRUE);
 
@@ -379,7 +381,10 @@ Java_com_localimage_workbench_InferenceService_nativeInit(
         sd_status_t st = sd_ctx_set_progress_callback(g_ctx, progress_cb, nullptr, &popts);
         if (st != SD_STATUS_OK) LOGW("sd_ctx_set_progress_callback: %s", last_error().c_str());
     }
-    if (!ok) LOGE("nativeInit fallito (backend=%s): %s", bk.c_str(), err.c_str());
+    if (!ok) {
+        g_last_error = err;
+        LOGE("nativeInit fallito (backend=%s): %s", bk.c_str(), err.c_str());
+    }
 
     env->ReleaseStringUTFChars(jModelsDir, dir);
     env->ReleaseStringUTFChars(jDitFile, dit);
@@ -389,6 +394,16 @@ Java_com_localimage_workbench_InferenceService_nativeInit(
     env->ReleaseStringUTFChars(jBackend, backend);
     if (prefixCache) env->ReleaseStringUTFChars(jPrefixCache, prefixCache);
     return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_localimage_workbench_InferenceService_nativeLastError(JNIEnv* env, jclass) {
+    std::string copy;
+    {
+        std::lock_guard<std::mutex> lock(g_ctx_mutex);
+        copy = g_last_error;
+    }
+    return env->NewStringUTF(copy.c_str());
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -488,6 +503,7 @@ Java_com_localimage_workbench_InferenceService_nativeGenerate(
         ctx = g_ctx;
         g_generating.store(true);
         g_cancel.store(false);
+        g_last_error.clear();
         sd_cancel_generation(ctx, SD_CANCEL_RESET);
     }
 
@@ -694,6 +710,10 @@ Java_com_localimage_workbench_InferenceService_nativeGenerate(
             }
         }
     } else if (!g_cancel.load() && st != SD_STATUS_CANCELLED) {
+        {
+            std::lock_guard<std::mutex> lock(g_ctx_mutex);
+            g_last_error = err;
+        }
         LOGE("nativeGenerate fallito: status=%d %s", static_cast<int>(st), err.c_str());
     }
 

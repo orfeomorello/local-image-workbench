@@ -260,4 +260,45 @@
     <string name="onb_airgap_mode">Airgap / Offline mode (import later)</string>
     <string name="onb_start_app">Start app</string>
     <string name="onb_reopen_guide">Open setup guide</string>
+
+    <!-- v0.3.0 Engine resilience, Turbo/Standard packs & consumer mobile UI -->
+    <string name="error_engine_start_failed">Local engine failed to start. Check that the required models are downloaded and try again.</string>
+    <string name="error_engine_native_load">Unable to initialize native engine (%1$s).</string>
+    <string name="error_missing_models_list">Missing model files: %1$s. Download them in the Models tab.</string>
+    <string name="missing_models_title">Models needed to generate</string>
+    <string name="missing_models_body">Download the %1$s files first (%2$d missing) in the Models tab.</string>
+    <string name="go_to_models_button">Go to Models</string>
+    <string name="aspect_square">Square</string>
+    <string name="aspect_portrait">Portrait</string>
+    <string name="aspect_landscape">Landscape</string>
+    <string name="mode_turbo_short">Turbo · Fast</string>
+    <string name="mode_standard_short">Standard · Quality</string>
+    <string name="advanced_options_show">Advanced options</string>
+    <string name="advanced_options_hide">Hide advanced options</string>
+    <string name="vault_save_dialog_title">Save to Encrypted Vault</string>
+    <string name="vault_save_dialog_body">Choose if this image should auto-destruct later (AES-256-GCM, Keystore-protected).</string>
+    <string name="vault_ttl_never">Keep until deleted</string>
+    <string name="vault_ttl_5m">5 min</string>
+    <string name="vault_ttl_1h">1 hour</string>
+    <string name="vault_ttl_24h">24 hours</string>
+    <string name="models_section_turbo_title">Turbo Mode (Recommended)</string>
+    <string name="models_section_turbo_desc">Fast generation (4–8 steps). Download only these 3 files to get started.</string>
+    <string name="models_download_turbo">Download Turbo Pack</string>
+    <string name="models_section_standard_title">Standard Mode (Optional)</string>
+    <string name="models_section_standard_desc">Higher detail (20 steps) &amp; full RGBA colors. Automatically reuses the Prompt Reader from Turbo.</string>
+    <string name="models_download_standard">Download Standard Add-ons</string>
+    <string name="models_section_editor_title">Photo Editor Add-on (Optional)</string>
+    <string name="models_section_editor_desc">Only required if you want to edit existing photos.</string>
+    <string name="models_section_advanced_show">Advanced files &amp; device info</string>
+    <string name="models_section_advanced_hide">Hide advanced files &amp; device info</string>
+    <string name="models_section_ready">Ready</string>
+    <string name="models_section_missing">%1$d of %2$d missing</string>
+    <string name="models_delete">Delete</string>
+    <string name="models_delete_confirm_title">Delete model file?</string>
+    <string name="models_delete_confirm_body">Remove %1$s from this device? You can download it again anytime.</string>
+    <string name="models_deleted">Deleted: %1$s</string>
+    <string name="models_details_toggle">Details</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="settings_app_heading">App settings &amp; privacy</string>
+    <string name="onb_download_turbo_pack">Download Turbo Pack (Wi-Fi)</string>
 </resources>
