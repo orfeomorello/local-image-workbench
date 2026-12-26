@@ -234,6 +234,21 @@ class HardwareProfilerTest {
     }
 
     @Test
+    fun processHealth_extractsTombstoneLibraryAndSymbol() {
+        val fakeProto = (
+            "\u0000\u000a\u0020/system/lib64/libc.so\u0000\u0012" +
+                "/vendor/lib64/hw/vulkan.adreno.so\u0000\u001a" +
+                "ggml_vk_create_buffer\u0000"
+            ).toByteArray(Charsets.UTF_8)
+        assertEquals("vulkan.adreno.so · ggml_vk_create_buffer", ProcessHealth.extractCrashHint(fakeProto))
+
+        val engineOnly = "\u0000/data/app/lib/arm64/libstable-diffusion.so\u0000".toByteArray(Charsets.UTF_8)
+        assertEquals("libstable-diffusion.so", ProcessHealth.extractCrashHint(engineOnly))
+
+        assertNull(ProcessHealth.extractCrashHint(ByteArray(0)))
+    }
+
+    @Test
     fun estimateRemainingSeconds_computesLinearEta() {
         assertNull(HardwareProfiler.estimateRemainingSeconds(0L, 1L, 4L))
         assertNull(HardwareProfiler.estimateRemainingSeconds(5000L, 0L, 4L))

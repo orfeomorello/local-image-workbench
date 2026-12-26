@@ -2,6 +2,7 @@ package com.localimage.workbench
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -316,8 +317,15 @@ fun ModelsTab(
                         "${stringResource(R.string.models_profile)}: ${profile.name} · ${profile.ramGb} GB RAM",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    val socText = remember {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SOC_MODEL.isNotBlank()) {
+                            "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}".trim()
+                        } else {
+                            "${Build.HARDWARE} (${Build.MODEL})".trim()
+                        }
+                    }
                     Text(
-                        "Vulkan: ${yesNo(profile.vulkan)} · Hexagon: ${yesNo(profile.hexagon)}",
+                        "SoC: $socText · Vulkan: ${yesNo(profile.vulkan)} · Hexagon: ${yesNo(profile.hexagon)}",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (activeBackendBadge.isNotBlank()) {

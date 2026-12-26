@@ -66,6 +66,7 @@ class Settings(context: Context) {
         if (profileSchemaVersion < CURRENT_PROFILE_SCHEMA) {
             val hadOverride = profileOverride != null
             profileOverride = null
+            forceCpuFallback = false
             lastLmkdCheck = now
             profileSchemaVersion = CURRENT_PROFILE_SCHEMA
             return hadOverride
@@ -101,7 +102,7 @@ class Settings(context: Context) {
         const val KEY_LAST_LMKD_CHECK = "last_lmkd_check"
         const val KEY_FORCE_CPU = "force_cpu_fallback"
         const val KEY_PROFILE_SCHEMA = "profile_schema_version"
-        const val CURRENT_PROFILE_SCHEMA = 2
+        const val CURRENT_PROFILE_SCHEMA = 3
         const val KEY_PRIVACY_KEYBOARD = "privacy_keyboard"
         const val KEY_AUTO_WIPE_BG = "auto_wipe_bg"
         const val KEY_ONBOARDING_DONE = "onboarding_done"

@@ -381,6 +381,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                 progress = null
                 stageStartMs = 0L
                 val launchTs = lastLaunchMs
+                val diedStage = currentStage
                 val wasGpu = !forceCpuFallback && (
                     lastActiveBackend.contains("Vulkan", ignoreCase = true) ||
                         lastActiveBackend.contains("Hexagon", ignoreCase = true) ||
@@ -395,12 +396,17 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                     val rssNote = if (report != null && report.rssMb > 0L) " · RSS ${report.rssMb} MB" else ""
 
                     if (report != null && report.isNativeCrash && !report.isLowMemory) {
-                        val sig = report.signalName ?: report.description
+                        val baseSig = report.signalName ?: report.description
+                        val diagParts = listOfNotNull(
+                            baseSig,
+                            diedStage.takeIf { it.isNotBlank() }?.let { "stage=$it" },
+                            report.crashHint,
+                        ).joinToString(" · ")
                         if (wasGpu) {
                             setForceCpu(true)
-                            showMessage(ctx.getString(R.string.native_crash_switched_cpu, sig), isError = true)
+                            showMessage(ctx.getString(R.string.native_crash_switched_cpu, diagParts), isError = true)
                         } else {
-                            showMessage(ctx.getString(R.string.native_crash_detail, sig), isError = true)
+                            showMessage(ctx.getString(R.string.native_crash_detail, diagParts), isError = true)
                         }
                     } else if (wasGpu) {
                         setForceCpu(true)

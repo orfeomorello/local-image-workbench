@@ -96,13 +96,21 @@ void progress_cb(const sd_generation_progress_t* progress, void*) {
 // ------------------------------------------------------------------ Vulkan probe
 #if defined(QWEN_ENABLE_VULKAN)
 std::string probe_vulkan(int min_memory_mb) {
+    // Verifica versione istanza Vulkan >= 1.2 (requisito obbligatorio di ggml-vulkan).
+    auto pfn_enum_ver = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkEnumerateInstanceVersion"));
+    uint32_t inst_ver = VK_API_VERSION_1_0;
+    if (!pfn_enum_ver || pfn_enum_ver(&inst_ver) != VK_SUCCESS || inst_ver < VK_API_VERSION_1_2) {
+        return "vulkan_fallback|loader Vulkan < 1.2";
+    }
+
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "LocalImageWorkbench";
     app.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
     app.pEngineName = "stable-diffusion.cpp";
     app.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-    app.apiVersion = VK_API_VERSION_1_1;
+    app.apiVersion = VK_API_VERSION_1_2;
 
     VkInstanceCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
@@ -148,9 +156,9 @@ std::string probe_vulkan(int min_memory_mb) {
     vkGetPhysicalDeviceProperties(chosen, &props);
     const std::string name = props.deviceName;
 
-    if (props.apiVersion < VK_API_VERSION_1_1) {
+    if (props.apiVersion < VK_API_VERSION_1_2) {
         vkDestroyInstance(instance, nullptr);
-        return "vulkan_fallback|api<1.1 (" + name + ")";
+        return "vulkan_fallback|api<1.2 (" + name + ")";
     }
 
     // Requisito obbligatorio ggml-vulkan: storageBuffer16BitAccess (Vulkan 1.1).
@@ -266,10 +274,14 @@ void free_ctx_locked() {
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     g_vm = vm;
-    // Android UMA hardening: evita blocchi Vulkan da 1 GiB e pool idle fino a 1 GiB
-    // che fanno scattare Android lmkd prima ancora di avviare il primo step.
+    // Android UMA + driver stability hardening:
+    // - evita blocchi Vulkan da 1 GiB e pool idle fino a 1 GiB (previene lmkd);
+    // - disabilita shader sperimentali coopmat/bf16 che causano SIGSEGV su molti driver mobili
+    //   (Adreno/Mali/Xclipse), mantenendo piena accelerazione GPU Vulkan FP16/FP32.
     setenv("GGML_VK_REUSE_BUFFERS", "0", 1);
     setenv("GGML_VK_SUBALLOCATION_BLOCK_SIZE", "134217728", 1);  // 128 MiB
+    setenv("GGML_VK_DISABLE_COOPMAT", "1", 1);
+    setenv("GGML_VK_DISABLE_BFLOAT16", "1", 1);
     return JNI_VERSION_1_6;
 }
 
