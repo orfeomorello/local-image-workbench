@@ -324,8 +324,13 @@ fun ModelsTab(
                             "${Build.HARDWARE} (${Build.MODEL})".trim()
                         }
                     }
+                    val vulkanLabel = when {
+                        profile.vulkan12 -> stringResource(R.string.models_available)
+                        profile.vulkan -> stringResource(R.string.models_vulkan_below_12)
+                        else -> stringResource(R.string.models_unavailable)
+                    }
                     Text(
-                        "SoC: $socText · Vulkan: ${yesNo(profile.vulkan)} · Hexagon: ${yesNo(profile.hexagon)}",
+                        "SoC: $socText · Vulkan: $vulkanLabel · Hexagon: ${yesNo(profile.hexagon)}",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (activeBackendBadge.isNotBlank()) {

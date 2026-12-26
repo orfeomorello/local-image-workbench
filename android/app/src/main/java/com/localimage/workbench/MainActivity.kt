@@ -190,7 +190,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
             ctx.getString(
                 when {
                     settings.forceCpuFallback -> R.string.backend_cpu_safe_badge
-                    initialProfile.vulkan -> R.string.backend_pending_vulkan
+                    initialProfile.vulkan12 -> R.string.backend_pending_vulkan
                     else -> R.string.backend_pending_cpu
                 }
             )
@@ -217,7 +217,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
             activeBackendDetail = ctx.getString(R.string.backend_cpu_safe_detail)
         } else {
             activeBackendBadge = ctx.getString(
-                if (profile.vulkan) R.string.backend_pending_vulkan else R.string.backend_pending_cpu
+                if (profile.vulkan12) R.string.backend_pending_vulkan else R.string.backend_pending_cpu
             )
             activeBackendDetail = ctx.getString(R.string.backend_not_yet_probed)
         }

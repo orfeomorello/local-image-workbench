@@ -105,6 +105,7 @@
     <string name="models_hw_heading">HardwareProfiler</string>
     <string name="models_profile">Profilo</string>
     <string name="models_available">disponibile</string>
+    <string name="models_vulkan_below_12">disponibile (&lt; 1.2, richiesto ≥ 1.2)</string>
     <string name="models_unavailable">non disponibile</string>
     <string name="models_pipeline_value">%1$d² · %2$d step · sequenziale 3 stadi</string>
     <string name="models_threads">%1$d thread</string>

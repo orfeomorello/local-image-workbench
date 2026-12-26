@@ -22,6 +22,7 @@ data class HardwareProfile(
     val tier: Tier,
     val ramGb: Int,
     val vulkan: Boolean,
+    val vulkan12: Boolean = vulkan,
     val hexagon: Boolean,
     val ditFile: String,
     val ditStandardFile: String,
@@ -66,6 +67,7 @@ object HardwareProfiler {
     const val TAE = "taeqi2_1.safetensors"
 
     private const val GB = 1024L * 1024L * 1024L
+    private const val VULKAN_VERSION_1_2 = 0x00402000 // VK_MAKE_VERSION(1, 2, 0)
 
     /**
      * Converte `totalMem` (che su Android esclude ~0.7-1.2 GB riservati a modem/GPU/TrustZone)
@@ -136,6 +138,7 @@ object HardwareProfiler {
         val ramGb = nominalRamGb(mem.totalMem)
         val pm = context.packageManager
         val vulkan = pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
+        val vulkan12 = vulkan && pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_VERSION_1_2)
         val hexagon = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Build.SOC_MANUFACTURER.equals("Qualcomm", ignoreCase = true) ||
                 Build.SOC_MODEL.startsWith("SM", ignoreCase = true)
@@ -146,17 +149,23 @@ object HardwareProfiler {
                 Build.BOARD.startsWith("lahaina", ignoreCase = true)
         }
         val threads = detectPerformanceThreads()
-        val base = profileFor(ramGb, vulkan, hexagon, threads)
+        val base = profileFor(ramGb, vulkan, hexagon, threads, vulkan12)
         val override = Settings(context).profileOverride
         return applyOverrideChain(base, override)
     }
 
     /** Profilo consigliato in base a RAM, Vulkan e Hexagon (funzione pura, testabile su JVM). */
-    fun profileFor(ramGb: Int, vulkan: Boolean, hexagon: Boolean, threads: Int = 4): HardwareProfile {
+    fun profileFor(
+        ramGb: Int,
+        vulkan: Boolean,
+        hexagon: Boolean,
+        threads: Int = 4,
+        vulkan12: Boolean = vulkan,
+    ): HardwareProfile {
         val t = threads.coerceAtLeast(1)
         return when {
             ramGb >= 16 -> HardwareProfile(
-                tier = Tier.TOP, ramGb = ramGb, vulkan = vulkan, hexagon = hexagon,
+                tier = Tier.TOP, ramGb = ramGb, vulkan = vulkan, vulkan12 = vulkan12, hexagon = hexagon,
                 ditFile = TURBO_DIT, ditStandardFile = STANDARD_DIT,
                 textEncoderFile = TEXT_ENCODER_Q4, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = FULL_VAE, taeFile = TAE,
@@ -164,7 +173,7 @@ object HardwareProfiler {
                 prefixCacheMode = "q8_0",
             )
             ramGb >= 12 -> HardwareProfile(
-                tier = Tier.MID, ramGb = ramGb, vulkan = vulkan, hexagon = hexagon,
+                tier = Tier.MID, ramGb = ramGb, vulkan = vulkan, vulkan12 = vulkan12, hexagon = hexagon,
                 ditFile = TURBO_DIT, ditStandardFile = STANDARD_DIT,
                 textEncoderFile = TEXT_ENCODER_Q4, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = FULL_VAE, taeFile = TAE,
@@ -172,7 +181,7 @@ object HardwareProfiler {
                 prefixCacheMode = "q4_0",
             )
             ramGb >= 8 -> HardwareProfile(
-                tier = Tier.ENTRY, ramGb = ramGb, vulkan = vulkan, hexagon = hexagon,
+                tier = Tier.ENTRY, ramGb = ramGb, vulkan = vulkan, vulkan12 = vulkan12, hexagon = hexagon,
                 ditFile = TURBO_DIT, ditStandardFile = STANDARD_DIT,
                 textEncoderFile = TEXT_ENCODER_Q3, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = TAE, taeFile = TAE,
@@ -181,7 +190,7 @@ object HardwareProfiler {
                 warning = "Profilo Entry (8 GB): usa Qwen3-VL-8B Q3_K_M + TAEQI2.1 + mmap (prefix cache disattivato). Per l'Editor immagini serve anche mmproj.",
             )
             else -> HardwareProfile(
-                tier = Tier.UNSUPPORTED, ramGb = ramGb, vulkan = vulkan, hexagon = hexagon,
+                tier = Tier.UNSUPPORTED, ramGb = ramGb, vulkan = vulkan, vulkan12 = vulkan12, hexagon = hexagon,
                 ditFile = "", ditStandardFile = "",
                 textEncoderFile = "", visionEncoderFile = "",
                 vaeFile = "", taeFile = "",
@@ -197,11 +206,11 @@ object HardwareProfiler {
         if (override == null) return base
         val threads = base.threads
         val forced = when (override) {
-            HardwareProfile.OVERRIDE_ENTRY_256 -> profileFor(8, base.vulkan, base.hexagon, threads)
+            HardwareProfile.OVERRIDE_ENTRY_256 -> profileFor(8, base.vulkan, base.hexagon, threads, base.vulkan12)
                 .copy(resolution = HardwareProfile.ENTRY_MIN_RESOLUTION, steps = 4, vaeTiling = true, lowMem = true)
             else -> {
                 val tier = Tier.fromLabel(override) ?: return base
-                if (tier == Tier.UNSUPPORTED) return profileFor(0, base.vulkan, base.hexagon, threads)
+                if (tier == Tier.UNSUPPORTED) return profileFor(0, base.vulkan, base.hexagon, threads, base.vulkan12)
                 // Costruisce il profilo del tier richiesto mantenendo i dati reali del dispositivo.
                 val syntheticRam = when (tier) {
                     Tier.TOP -> 16
@@ -209,7 +218,7 @@ object HardwareProfiler {
                     Tier.ENTRY -> 8
                     Tier.UNSUPPORTED -> 0
                 }
-                profileFor(syntheticRam, base.vulkan, base.hexagon, threads).copy(ramGb = base.ramGb)
+                profileFor(syntheticRam, base.vulkan, base.hexagon, threads, base.vulkan12).copy(ramGb = base.ramGb)
             }
         }
         // Non si torna mai a un profilo migliore di quello rilevato dal dispositivo.
@@ -245,9 +254,9 @@ object HardwareProfiler {
         val t = profile.threads
         return when {
             profile.tier == Tier.TOP ->
-                profileFor(12, profile.vulkan, profile.hexagon, t).copy(ramGb = profile.ramGb)
+                profileFor(12, profile.vulkan, profile.hexagon, t, profile.vulkan12).copy(ramGb = profile.ramGb)
             profile.tier == Tier.MID ->
-                profileFor(8, profile.vulkan, profile.hexagon, t).copy(ramGb = profile.ramGb)
+                profileFor(8, profile.vulkan, profile.hexagon, t, profile.vulkan12).copy(ramGb = profile.ramGb)
             profile.tier == Tier.ENTRY && profile.resolution > HardwareProfile.ENTRY_MIN_RESOLUTION ->
                 profile.copy(
                     resolution = HardwareProfile.ENTRY_MIN_RESOLUTION,
