@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -104,31 +105,6 @@ object InferenceClient {
             }
         }
 
-        conn = object : ServiceConnection {
-            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                connected = true
-                mainHandler.removeCallbacks(startupWatchdog)
-                boundBinder = service
-                runCatching { service?.linkToDeath(deathRecipient, 0) }
-            }
-
-            override fun onServiceDisconnected(name: ComponentName?) {
-                finish {
-                    if (connected) onLmkd() else onError(context.getString(R.string.error_engine_start_failed))
-                }
-            }
-
-            override fun onBindingDied(name: ComponentName?) {
-                finish {
-                    if (connected) onLmkd() else onError(context.getString(R.string.error_engine_start_failed))
-                }
-            }
-
-            override fun onNullBinding(name: ComponentName?) {
-                finish { onError(context.getString(R.string.error_engine_start_failed)) }
-            }
-        }
-
         val reply = Messenger(object : Handler(Looper.getMainLooper()) {
             override fun handleMessage(msg: Message) {
                 if (finished) return
@@ -162,6 +138,66 @@ object InferenceClient {
                 }
             }
         })
+
+        conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                if (finished) return
+                connected = true
+                mainHandler.removeCallbacks(startupWatchdog)
+                boundBinder = service
+                runCatching { service?.linkToDeath(deathRecipient, 0) }
+                val remote = service?.let { Messenger(it) }
+                if (remote == null) {
+                    finish { onError(context.getString(R.string.error_engine_start_failed)) }
+                    return
+                }
+                // I file descriptor (SharedMemory) non sono ammessi negli Intent di bind/startService
+                // su Android recenti: viaggiano invece in un Message Messenger (transazione Binder).
+                val data = Bundle().apply {
+                    putString(InferenceService.EXTRA_PROMPT, request.prompt)
+                    putString(InferenceService.EXTRA_NEGATIVE, request.negativePrompt)
+                    putInt(InferenceService.EXTRA_WIDTH, request.width)
+                    putInt(InferenceService.EXTRA_HEIGHT, request.height)
+                    putInt(InferenceService.EXTRA_STEPS, request.steps)
+                    putLong(InferenceService.EXTRA_SEED, request.seed)
+                    putFloat(InferenceService.EXTRA_CFG, request.cfg)
+                    putString(InferenceService.EXTRA_VARIANT, request.variant)
+                    putString(InferenceService.EXTRA_DECODER, request.decoder)
+                    putBoolean(InferenceService.EXTRA_FORCE_CPU, request.forceCpu)
+                    if (refShms.isNotEmpty()) putParcelableArrayList(InferenceService.EXTRA_REF_SHM, refShms)
+                    maskShm?.let {
+                        putParcelable(InferenceService.EXTRA_MASK_SHM, it)
+                        putFloat(InferenceService.EXTRA_INPAINT_STRENGTH, request.inpaintStrength)
+                    }
+                    putParcelable(InferenceService.EXTRA_REPLY, reply)
+                }
+                val msg = Message.obtain(null, InferenceService.MSG_GENERATE).apply { this.data = data }
+                val sent = runCatching { remote.send(msg) }
+                if (sent.isFailure) {
+                    msg.recycle()
+                    finish { onError(sent.exceptionOrNull()?.message ?: context.getString(R.string.error_engine_start_failed)) }
+                    return
+                }
+                // Il servizio ha ricevuto i propri fd duplicati: chiudiamo i riferimenti locali.
+                closeRefs()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName?) {
+                finish {
+                    if (connected) onLmkd() else onError(context.getString(R.string.error_engine_start_failed))
+                }
+            }
+
+            override fun onBindingDied(name: ComponentName?) {
+                finish {
+                    if (connected) onLmkd() else onError(context.getString(R.string.error_engine_start_failed))
+                }
+            }
+
+            override fun onNullBinding(name: ComponentName?) {
+                finish { onError(context.getString(R.string.error_engine_start_failed)) }
+            }
+        }
 
         // Prepara i riferimenti in SharedMemory: [w:BE32, h:BE32] + RGBA.
         val refs = request.refs.take(RefImageLoader.MAX_REFS)
@@ -210,25 +246,8 @@ object InferenceClient {
             }
         }
 
-        val i = Intent(context, InferenceService::class.java).apply {
-            action = InferenceService.ACTION_GENERATE
-            putExtra(InferenceService.EXTRA_PROMPT, request.prompt)
-            putExtra(InferenceService.EXTRA_NEGATIVE, request.negativePrompt)
-            putExtra(InferenceService.EXTRA_WIDTH, request.width)
-            putExtra(InferenceService.EXTRA_HEIGHT, request.height)
-            putExtra(InferenceService.EXTRA_STEPS, request.steps)
-            putExtra(InferenceService.EXTRA_SEED, request.seed)
-            putExtra(InferenceService.EXTRA_CFG, request.cfg)
-            putExtra(InferenceService.EXTRA_VARIANT, request.variant)
-            putExtra(InferenceService.EXTRA_DECODER, request.decoder)
-            putExtra(InferenceService.EXTRA_FORCE_CPU, request.forceCpu)
-            if (refShms.isNotEmpty()) putParcelableArrayListExtra(InferenceService.EXTRA_REF_SHM, refShms)
-            maskShm?.let {
-                putExtra(InferenceService.EXTRA_MASK_SHM, it)
-                putExtra(InferenceService.EXTRA_INPAINT_STRENGTH, request.inpaintStrength)
-            }
-            putExtra(InferenceService.EXTRA_REPLY, reply)
-        }
+        // Intent privo di file descriptor: solo bind/avvio del servizio; il payload va via Messenger.
+        val i = Intent(context, InferenceService::class.java)
 
         try {
             mainHandler.postDelayed(startupWatchdog, STARTUP_WATCHDOG_MS)
@@ -238,8 +257,6 @@ object InferenceClient {
                 return
             }
             context.startForegroundService(i)
-            // Il servizio ha ricevuto i propri fd duplicati: chiudiamo i riferimenti locali.
-            closeRefs()
         } catch (e: Exception) {
             finish { onError(e.message ?: context.getString(R.string.error_engine_start_failed)) }
         }

@@ -9,10 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.os.Binder
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.PowerManager
@@ -31,11 +32,11 @@ import java.nio.ByteBuffer
  * Esecuzione isolata nel processo :inference.
  * - Nessun accesso alla rete: all'avvio installa un filtro seccomp che nega socket AF_INET/AF_INET6.
  * - Foreground Service con barra di avanzamento step-by-step e azione Annulla.
- * - IPC verso la UI tramite SharedMemory (nessun limite Binder da 1 MB sui risultati).
+ * - IPC bidirezionale con la UI tramite Messenger + SharedMemory (fd ammessi solo nel
+ *   messaggio Binder, non negli Intent di bind/startService; nessun limite da 1 MB).
  */
 class InferenceService : Service() {
     companion object {
-        const val ACTION_GENERATE = "com.localimage.workbench.GENERATE"
         const val ACTION_CANCEL = "com.localimage.workbench.CANCEL"
         const val ACTION_PANIC_WIPE = "com.localimage.workbench.PANIC_WIPE"
         const val EXTRA_PROMPT = "prompt"
@@ -54,6 +55,7 @@ class InferenceService : Service() {
         const val EXTRA_REPLY = "reply"
         const val EXTRA_SHM = "shm"
 
+        const val MSG_GENERATE = 4
         const val MSG_PROGRESS = 1
         const val MSG_DONE = 2
         const val MSG_ERROR = 3
@@ -148,7 +150,11 @@ class InferenceService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val binder = Binder()
+    private val incoming = Messenger(object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            if (msg.what == MSG_GENERATE) handleGenerate(msg.data)
+        }
+    })
     private var activeJob: Job? = null
 
     @Volatile
@@ -192,7 +198,7 @@ class InferenceService : Service() {
         progressSink = { stage, detail, completed, total -> publishProgress(stage, detail, completed, total) }
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder = incoming.binder
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         if (nativeLoaded) {
@@ -220,52 +226,49 @@ class InferenceService : Service() {
                 reply = null
                 stopSelf()
             }
-            ACTION_GENERATE -> {
-                runCatching { startFg(notification(getString(R.string.notif_generating), 0, 0)) }
-                handleGenerate(intent)
-            }
         }
         return START_NOT_STICKY
     }
 
-    private fun handleGenerate(intent: Intent) {
+    /** Riceve il payload via Messenger: gli SharedMemory (fd) non possono viaggiare negli Intent. */
+    private fun handleGenerate(payload: Bundle) {
         val messenger: Messenger? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(EXTRA_REPLY, Messenger::class.java)
+            payload.getParcelable(EXTRA_REPLY, Messenger::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_REPLY)
+            payload.getParcelable(EXTRA_REPLY)
         }
         if (activeJob?.isActive == true) {
             runCatching { messenger?.send(Message.obtain(null, MSG_ERROR, getString(R.string.status_busy))) }
             return
         }
 
-        val prompt = intent.getStringExtra(EXTRA_PROMPT).orEmpty()
-        val negative = intent.getStringExtra(EXTRA_NEGATIVE).orEmpty()
-        val variant = intent.getStringExtra(EXTRA_VARIANT) ?: VARIANT_TURBO
-        val decoder = intent.getStringExtra(EXTRA_DECODER) ?: DECODER_TAE
-        val forceCpu = intent.getBooleanExtra(EXTRA_FORCE_CPU, Settings(this).forceCpuFallback)
+        val prompt = payload.getString(EXTRA_PROMPT).orEmpty()
+        val negative = payload.getString(EXTRA_NEGATIVE).orEmpty()
+        val variant = payload.getString(EXTRA_VARIANT) ?: VARIANT_TURBO
+        val decoder = payload.getString(EXTRA_DECODER) ?: DECODER_TAE
+        val forceCpu = payload.getBoolean(EXTRA_FORCE_CPU, Settings(this).forceCpuFallback)
         val profile = HardwareProfiler.detect(this)
         val ramSnap = HardwareProfiler.currentRam(this)
         val (maxVramGib, maxRamGib) = HardwareProfiler.memoryBudgetsGib(ramSnap.availMb)
-        val width = intent.getIntExtra(EXTRA_WIDTH, profile.resolution)
-        val height = intent.getIntExtra(EXTRA_HEIGHT, width)
-        val steps = intent.getIntExtra(EXTRA_STEPS, if (variant == VARIANT_STANDARD) 20 else profile.steps)
-        val seed = intent.getLongExtra(EXTRA_SEED, -1L)
-        val cfg = intent.getFloatExtra(EXTRA_CFG, if (variant == VARIANT_STANDARD) 6.0f else 1.0f)
+        val width = payload.getInt(EXTRA_WIDTH, profile.resolution)
+        val height = payload.getInt(EXTRA_HEIGHT, width)
+        val steps = payload.getInt(EXTRA_STEPS, if (variant == VARIANT_STANDARD) 20 else profile.steps)
+        val seed = payload.getLong(EXTRA_SEED, -1L)
+        val cfg = payload.getFloat(EXTRA_CFG, if (variant == VARIANT_STANDARD) 6.0f else 1.0f)
         val refShms: List<SharedMemory>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableArrayListExtra(EXTRA_REF_SHM, SharedMemory::class.java)
+            payload.getParcelableArrayList(EXTRA_REF_SHM, SharedMemory::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent.getParcelableArrayListExtra(EXTRA_REF_SHM)
+            payload.getParcelableArrayList(EXTRA_REF_SHM)
         }
         val maskShm: SharedMemory? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(EXTRA_MASK_SHM, SharedMemory::class.java)
+            payload.getParcelable(EXTRA_MASK_SHM, SharedMemory::class.java)
         } else {
             @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_MASK_SHM)
+            payload.getParcelable(EXTRA_MASK_SHM)
         }
-        val inpaintStrength = intent.getFloatExtra(EXTRA_INPAINT_STRENGTH, 0.9f)
+        val inpaintStrength = payload.getFloat(EXTRA_INPAINT_STRENGTH, 0.9f)
         reply = messenger
         cancelRequested = false
 
