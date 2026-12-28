@@ -27,12 +27,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -174,13 +176,17 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
     val profile = SessionStore.activeProfile ?: initialProfile
     val busy = SessionStore.busy
     val tab = SessionStore.tab
+    val showSettings = SessionStore.showSettings
     val resetKey = SessionStore.resetKey
 
     var onboardingDone by remember { mutableStateOf(settings.onboardingDone) }
     var vaultEntries by remember { mutableStateOf(vault.listEntries()) }
     var privacyKeyboard by remember { mutableStateOf(settings.privacyKeyboard) }
+    var clearPromptOnGenerate by remember { mutableStateOf(settings.clearPromptOnGenerate) }
     var autoWipeBg by remember { mutableStateOf(settings.autoWipeBackground) }
     var keepScreenOn by remember { mutableStateOf(settings.keepScreenOn) }
+    var wifiOnly by remember { mutableStateOf(settings.wifiOnly) }
+    var airgap by remember { mutableStateOf(settings.airgap) }
     var vaultUnlocked by remember { mutableStateOf(!settings.vaultBiometric) }
     var showPanicDialog by remember { mutableStateOf(false) }
     var panicIncludeVault by remember { mutableStateOf(false) }
@@ -303,20 +309,28 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
         }
     }
 
-    LaunchedEffect(busy, tab) {
+    LaunchedEffect(busy, tab, showSettings) {
         while (true) {
             ram = HardwareProfiler.currentRam(appCtx)
             delay(if (busy) 2000L else 5000L)
         }
     }
 
-    // Chiude automaticamente la Tastiera Privata cambiando scheda o dopo Azzera sessione.
-    LaunchedEffect(tab, resetKey, privacyKeyboard) {
+    LaunchedEffect(showSettings) {
+        scrollState.scrollTo(0)
+    }
+
+    // Chiude automaticamente la Tastiera Privata cambiando scheda, aprendo Impostazioni o dopo Azzera sessione.
+    LaunchedEffect(tab, showSettings, resetKey, privacyKeyboard) {
         keyboardController.dismiss()
     }
 
     BackHandler(enabled = keyboardController.isOpen) {
         keyboardController.dismiss()
+    }
+
+    BackHandler(enabled = showSettings && !keyboardController.isOpen) {
+        SessionStore.showSettings = false
     }
 
     // Auto-lock del Vault e (opzionale) wipe RAM in background; riaggancio automatico al ritorno.
@@ -376,8 +390,17 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
         } else {
             request.seed
         }
-        val effectiveRequest = request.copy(seed = resolvedSeed, forceCpu = SessionStore.forceCpuFallback)
-        SessionStore.activePrompt = effectiveRequest.prompt
+        val effectiveRequest = request.copy(
+            seed = resolvedSeed,
+            variant = InferenceService.VARIANT_TURBO,
+            forceCpu = SessionStore.forceCpuFallback,
+        )
+        // Privacy: cancella subito prompt e prompt negativo dallo schermo/RAM appena si avvia la generazione.
+        if (clearPromptOnGenerate) {
+            SessionStore.clearPrompts()
+        } else {
+            SessionStore.activePrompt = effectiveRequest.prompt
+        }
         SessionStore.activeSeed = resolvedSeed
         SessionStore.activeWidth = effectiveRequest.width
         SessionStore.activeHeight = effectiveRequest.height
@@ -479,6 +502,8 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
             onPrivacyKeyboardChange = { privacyKeyboard = it; settings.privacyKeyboard = it },
             onFinish = { msg ->
                 onboardingDone = true
+                airgap = settings.airgap
+                wifiOnly = settings.wifiOnly
                 if (msg != null) showMessage(msg, isError = false)
             },
         )
@@ -496,7 +521,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                         allowNewline = keyboardController.allowNewline,
                         onClose = { keyboardController.dismiss() },
                     )
-                } else {
+                } else if (!showSettings) {
                     NavigationBar {
                         NavigationBarItem(
                             selected = tab == 0,
@@ -534,33 +559,65 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                // Header compatto e pulito
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Badge(SessionStore.activeBackendBadge)
-                            Badge(stringResource(R.string.top_zero_trace))
-                        }
-                    }
-                    FilledTonalButton(
-                        onClick = {
-                            keyboardController.dismiss()
-                            panicIncludeVault = false
-                            showPanicDialog = true
-                        },
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                // Header: barra Impostazioni (con freccia indietro) oppure header principale con rotellina + Azzera
+                if (showSettings) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.top_reset_btn))
-                        Text(" " + stringResource(R.string.top_reset_btn), style = MaterialTheme.typography.labelMedium)
+                        IconButton(onClick = { SessionStore.showSettings = false }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.onb_back),
+                            )
+                        }
+                        Text(stringResource(R.string.nav_settings), style = MaterialTheme.typography.titleLarge)
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Badge(SessionStore.activeBackendBadge)
+                                Badge(stringResource(R.string.top_zero_trace))
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    keyboardController.dismiss()
+                                    SessionStore.showSettings = true
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Filled.Settings,
+                                    contentDescription = stringResource(R.string.nav_settings),
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    keyboardController.dismiss()
+                                    panicIncludeVault = false
+                                    showPanicDialog = true
+                                },
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.top_reset_btn))
+                                Text(" " + stringResource(R.string.top_reset_btn), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                 }
 
@@ -598,7 +655,39 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                     }
                 }
 
-                when (tab) {
+                if (showSettings) {
+                    SettingsScreen(
+                        profile = profile,
+                        settings = settings,
+                        ram = ram,
+                        privacyKeyboard = privacyKeyboard,
+                        onPrivacyKeyboardChange = { privacyKeyboard = it; settings.privacyKeyboard = it },
+                        clearPromptOnGenerate = clearPromptOnGenerate,
+                        onClearPromptOnGenerateChange = { clearPromptOnGenerate = it; settings.clearPromptOnGenerate = it },
+                        autoWipeBg = autoWipeBg,
+                        onAutoWipeBgChange = { autoWipeBg = it; settings.autoWipeBackground = it },
+                        keepScreenOn = keepScreenOn,
+                        onKeepScreenOnChange = { keepScreenOn = it; settings.keepScreenOn = it },
+                        wifiOnly = wifiOnly,
+                        onWifiOnlyChange = { wifiOnly = it; settings.wifiOnly = it },
+                        airgap = airgap,
+                        onAirgapChange = { on ->
+                            airgap = on
+                            settings.airgap = on
+                            if (on) showMessage(ctx.getString(R.string.models_airgap_blocked), isError = false)
+                        },
+                        forceCpu = SessionStore.forceCpuFallback,
+                        onForceCpuChange = ::setForceCpu,
+                        onResetProfile = ::resetAutoProfile,
+                        activeBackendBadge = SessionStore.activeBackendBadge,
+                        activeBackendDetail = SessionStore.activeBackendDetail,
+                        onReopenOnboarding = {
+                            SessionStore.showSettings = false
+                            onboardingDone = false
+                        },
+                        onPanicWipe = ::panicWipe,
+                    )
+                } else when (tab) {
                     0 -> key(resetKey) {
                         TextToImageTab(
                             profile = profile,
@@ -659,32 +748,18 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                     2 -> ModelsTab(
                         profile = profile,
                         settings = settings,
-                        ram = ram,
-                        forceCpu = SessionStore.forceCpuFallback,
-                        onForceCpuChange = ::setForceCpu,
-                        onResetProfile = ::resetAutoProfile,
-                        activeBackendBadge = SessionStore.activeBackendBadge,
-                        activeBackendDetail = SessionStore.activeBackendDetail,
+                        wifiOnly = wifiOnly,
+                        airgap = airgap,
+                        onOpenSettings = { SessionStore.showSettings = true },
                         onStatus = { showMessage(it, isError = false) },
                     )
                     else -> VaultPrivacyTab(
                         vault = vault,
                         entries = vaultEntries,
                         settings = settings,
-                        ram = ram,
                         unlocked = vaultUnlocked,
                         onUnlockedChange = { vaultUnlocked = it },
-                        privacyKeyboard = privacyKeyboard,
-                        onPrivacyKeyboardChange = { privacyKeyboard = it; settings.privacyKeyboard = it },
-                        autoWipeBg = autoWipeBg,
-                        onAutoWipeBgChange = { autoWipeBg = it; settings.autoWipeBackground = it },
-                        keepScreenOn = keepScreenOn,
-                        onKeepScreenOnChange = { keepScreenOn = it; settings.keepScreenOn = it },
-                        forceCpu = SessionStore.forceCpuFallback,
-                        onForceCpuChange = ::setForceCpu,
-                        onReopenOnboarding = { onboardingDone = false },
                         onVaultChanged = ::refreshVault,
-                        onPanicWipe = ::panicWipe,
                         onStatus = { showMessage(it, isError = false) },
                     )
                 }

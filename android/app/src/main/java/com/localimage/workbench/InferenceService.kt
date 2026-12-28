@@ -66,7 +66,6 @@ class InferenceService : Service() {
         const val MSG_ATTACHED = 7
 
         const val VARIANT_TURBO = "turbo"
-        const val VARIANT_STANDARD = "standard"
         const val DECODER_VAE = "vae"
         const val DECODER_TAE = "tae"
 
@@ -394,9 +393,9 @@ class InferenceService : Service() {
         val (maxVramGib, maxRamGib) = HardwareProfiler.memoryBudgetsGib(ramSnap.availMb)
         val width = payload.getInt(EXTRA_WIDTH, profile.resolution)
         val height = payload.getInt(EXTRA_HEIGHT, width)
-        val steps = payload.getInt(EXTRA_STEPS, if (variant == VARIANT_STANDARD) 20 else profile.steps)
+        val steps = payload.getInt(EXTRA_STEPS, profile.steps)
         val seed = payload.getLong(EXTRA_SEED, -1L)
-        val cfg = payload.getFloat(EXTRA_CFG, if (variant == VARIANT_STANDARD) 6.0f else 1.0f)
+        val cfg = payload.getFloat(EXTRA_CFG, 1.0f)
         val refShms: List<SharedMemory>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             payload.getParcelableArrayList(EXTRA_REF_SHM, SharedMemory::class.java)
         } else {
@@ -460,7 +459,7 @@ class InferenceService : Service() {
                 // 0) Pre-flight: verifica che i file modello richiesti esistano davvero prima di chiamare C++.
                 val modelsDirFile = getExternalFilesDir("models") ?: File(filesDir, "models")
                 val modelsDir = modelsDirFile.absolutePath
-                val ditFile = if (variant == VARIANT_STANDARD) profile.ditStandardFile else profile.ditFile
+                val ditFile = profile.ditFile
                 val teCandidates = listOf(
                     profile.textEncoderFile,
                     HardwareProfiler.TEXT_ENCODER_Q3,

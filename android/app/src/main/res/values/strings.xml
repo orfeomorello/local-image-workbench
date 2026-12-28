@@ -329,4 +329,17 @@
     <string name="status_result_recovered">Image completed while screen was locked (RAM only).</string>
     <string name="settings_keep_screen_on">Keep screen awake while generating</string>
     <string name="settings_keep_screen_on_desc">Prevents aggressive battery savers from pausing background generation.</string>
+
+    <!-- v0.3.8 Turbo-only mobile, instant prompt clear & dedicated Settings -->
+    <string name="nav_settings">Settings</string>
+    <string name="settings_section_privacy">Privacy &amp; Security</string>
+    <string name="settings_section_app_network">App &amp; Network</string>
+    <string name="settings_section_system_hw">System &amp; Hardware</string>
+    <string name="settings_clear_prompt_on_gen">Clear prompt immediately on generate</string>
+    <string name="settings_clear_prompt_on_gen_desc">Wipes prompt text from screen and RAM the instant you tap Generate or Apply edit.</string>
+    <string name="models_section_optional_title">Optional Add-ons</string>
+    <string name="models_section_optional_desc">Photo Vision (mmproj) is only needed for editing photos; VAE BF16 is only needed for transparent RGBA output or maximum sharpness.</string>
+    <string name="models_section_alt_show">Alternative prompt readers</string>
+    <string name="models_section_alt_hide">Hide alternative prompt readers</string>
+    <string name="models_airgap_shortcut">Airgap ON · Settings</string>
 </resources>

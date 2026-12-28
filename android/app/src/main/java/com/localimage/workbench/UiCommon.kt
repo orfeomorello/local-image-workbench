@@ -352,7 +352,13 @@ fun ResultSection(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                stringResource(R.string.result_meta_line, item.width, item.height, item.variant, item.seed),
+                                stringResource(
+                                    R.string.result_meta_line,
+                                    item.width,
+                                    item.height,
+                                    item.backend.ifBlank { "Turbo" },
+                                    item.seed,
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
@@ -441,7 +447,7 @@ fun ResultSection(
                         ) {
                             Image(
                                 bitmap = item.bitmap.asImageBitmap(),
-                                contentDescription = item.prompt.take(32),
+                                contentDescription = stringResource(R.string.result_heading),
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize(),
                             )

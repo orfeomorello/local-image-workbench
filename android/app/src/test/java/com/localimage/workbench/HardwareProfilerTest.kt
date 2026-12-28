@@ -21,7 +21,6 @@ class HardwareProfilerTest {
         assertTrue(p.hexagon)
         assertEquals(6, p.threads)
         assertEquals(HardwareProfiler.TURBO_DIT, p.ditFile)
-        assertEquals(HardwareProfiler.STANDARD_DIT, p.ditStandardFile)
         assertEquals(HardwareProfiler.TEXT_ENCODER_Q4, p.textEncoderFile)
         assertEquals(HardwareProfiler.TEXT_ENCODER_VISION, p.visionEncoderFile)
         assertEquals("q8_0", p.prefixCacheMode)

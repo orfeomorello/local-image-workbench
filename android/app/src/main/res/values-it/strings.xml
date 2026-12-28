@@ -325,4 +325,17 @@
     <string name="status_result_recovered">Immagine completata durante il blocco schermo (solo RAM).</string>
     <string name="settings_keep_screen_on">Mantieni lo schermo acceso durante la generazione</string>
     <string name="settings_keep_screen_on_desc">Evita che risparmi energetici aggressivi mettano in pausa la generazione in background.</string>
+
+    <!-- v0.3.8 Mobile solo Turbo, cancella prompt all'avvio & schermata Impostazioni -->
+    <string name="nav_settings">Impostazioni</string>
+    <string name="settings_section_privacy">Privacy e Sicurezza</string>
+    <string name="settings_section_app_network">App e Rete</string>
+    <string name="settings_section_system_hw">Sistema e Hardware</string>
+    <string name="settings_clear_prompt_on_gen">Cancella subito il prompt all\'avvio</string>
+    <string name="settings_clear_prompt_on_gen_desc">Svuota il testo del prompt dallo schermo e dalla RAM appena premi Genera o Applica modifica.</string>
+    <string name="models_section_optional_title">Estensioni opzionali</string>
+    <string name="models_section_optional_desc">Photo Vision (mmproj) serve solo per l\'Editor foto; VAE BF16 serve solo per sfondo trasparente RGBA o massima nitidezza.</string>
+    <string name="models_section_alt_show">Lettori prompt alternativi</string>
+    <string name="models_section_alt_hide">Nascondi lettori prompt alternativi</string>
+    <string name="models_airgap_shortcut">Airgap attivo · Impostazioni</string>
 </resources>

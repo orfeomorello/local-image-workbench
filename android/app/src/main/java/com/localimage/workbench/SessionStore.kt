@@ -32,6 +32,7 @@ object SessionStore {
     const val MAX_SESSION_HISTORY = 5
 
     var tab by mutableIntStateOf(0)
+    var showSettings by mutableStateOf(false)
     var resetKey by mutableIntStateOf(0)
 
     var bannerText by mutableStateOf<String?>(null)
@@ -195,6 +196,14 @@ object SessionStore {
         sessionHistory.removeAll { it.id == current.id }
         wipeBitmap(current.bitmap)
         activeItem = sessionHistory.firstOrNull()
+    }
+
+    fun clearPrompts() {
+        t2iPrompt = ""
+        t2iNegative = ""
+        editorInstruction = ""
+        editorNegative = ""
+        activePrompt = ""
     }
 
     fun clearEditorRefs() {

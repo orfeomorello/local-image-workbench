@@ -97,7 +97,6 @@ fun EditorTab(
     val inpaintStrength = SessionStore.editorInpaintStrength
     var rgba by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
-    var variant by remember { mutableStateOf(InferenceService.VARIANT_TURBO) }
     var preset by remember(profile.resolution) {
         val match = RESOLUTION_PRESETS.firstOrNull { it.width == profile.resolution && it.height == profile.resolution }
             ?: ResolutionPreset("${profile.resolution} × ${profile.resolution}", profile.resolution, profile.resolution)
@@ -112,8 +111,13 @@ fun EditorTab(
     var showMaskDialog by remember { mutableStateOf(false) }
     val supported = profile.tier != Tier.UNSUPPORTED
 
-    val missingModels = remember(variant, busy) {
-        ModelCatalog.missingForGeneration(ctx, profile, variant, forEditor = true)
+    val missingModels = remember(busy, rgba, decoder) {
+        ModelCatalog.missingForGeneration(
+            ctx,
+            profile,
+            forEditor = true,
+            requireFullVae = rgba || decoder == InferenceService.DECODER_VAE,
+        )
     }
 
     LaunchedEffect(reusedSeedEvent) {
@@ -346,7 +350,7 @@ fun EditorTab(
                 }
                 val base = instruction.trim()
                 val finalPrompt = if (rgba) "This is an RGBA image with transparency. $base The image has alpha channel and the background is transparent." else base
-                val cfg = cfgText.toFloatOrNull() ?: if (variant == InferenceService.VARIANT_STANDARD) 6.0f else 1.0f
+                val cfg = cfgText.toFloatOrNull() ?: 1.0f
                 val seed = seedText.toLongOrNull() ?: -1L
                 val effectiveDecoder = if (rgba) InferenceService.DECODER_VAE else decoder
                 val maskBytes = if (maskStrokes.isNotEmpty()) {
@@ -361,7 +365,7 @@ fun EditorTab(
                         steps = steps,
                         seed = seed,
                         cfg = cfg,
-                        variant = variant,
+                        variant = InferenceService.VARIANT_TURBO,
                         decoder = effectiveDecoder,
                         refs = refs.toList(),
                         maskPixels = maskBytes,
@@ -409,19 +413,6 @@ fun EditorTab(
                         Text(stringResource(R.string.edit_rgba_label), style = MaterialTheme.typography.bodySmall)
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = variant == InferenceService.VARIANT_TURBO,
-                            onClick = { variant = InferenceService.VARIANT_TURBO; steps = profile.steps; cfgText = "1.0" },
-                            label = { Text(stringResource(R.string.mode_turbo_short)) },
-                        )
-                        FilterChip(
-                            selected = variant == InferenceService.VARIANT_STANDARD,
-                            onClick = { variant = InferenceService.VARIANT_STANDARD; steps = 20; cfgText = "6.0" },
-                            label = { Text(stringResource(R.string.mode_standard_short)) },
-                        )
-                    }
-
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.resolution_label), style = MaterialTheme.typography.labelMedium)
                         Box {
@@ -449,8 +440,7 @@ fun EditorTab(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.steps_label), style = MaterialTheme.typography.labelMedium)
-                        val stepChoices = if (variant == InferenceService.VARIANT_STANDARD) listOf(12, 20) else listOf(4, 6, 8)
-                        stepChoices.forEach { s ->
+                        listOf(4, 6, 8).forEach { s ->
                             FilterChip(selected = steps == s, onClick = { steps = s }, label = { Text("$s") })
                         }
                     }

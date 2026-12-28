@@ -22,7 +22,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-enum class ModelGroup { TURBO, STANDARD, EDITOR, ADVANCED }
+enum class ModelGroup { TURBO, OPTIONAL, ADVANCED }
 
 data class ModelEntry(
     val id: String,
@@ -80,26 +80,19 @@ object ModelCatalog {
             group = ModelGroup.TURBO,
         ),
         ModelEntry(
-            id = "dit_standard", filename = "qwen_image_2.1_Q4_K_M.gguf", size = 4189343904,
-            sha256 = "DC956C958FBFA1D5C64EC316D7E865283D17D97A9EB332A4A74A4D63AFAAE9A5",
-            url = "https://huggingface.co/leejet/Qwen-Image-2.1-GGUF/resolve/main/qwen_image_2.1-Q4_K_M.gguf",
-            label = "Image Generator · Standard (20 steps)",
-            group = ModelGroup.STANDARD,
-        ),
-        ModelEntry(
-            id = "vae", filename = "qwen_image_2.1_vae_bf16.safetensors", size = 675509688,
-            sha256 = "BB21F7473051E1AC368515DD3F2E15CD44D7A11748EE8823E1DDCA3E4876B7C9",
-            url = "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
-            label = "High-Detail Image Decoder · VAE BF16 (RGBA)",
-            group = ModelGroup.STANDARD,
-        ),
-        ModelEntry(
             id = "text_encoder_vision", filename = "mmproj-Qwen3VL-8B-Instruct-F16.gguf", size = 1159029824,
             sha256 = "CA524100EBF825C9A870DB1C580D03879E0DA0AB2541697E2458E64891CF9D38",
             url = "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-8B-Instruct-F16.gguf",
             label = "Photo Vision Module · mmproj (Image Editor)",
             license = "Apache-2.0",
-            group = ModelGroup.EDITOR,
+            group = ModelGroup.OPTIONAL,
+        ),
+        ModelEntry(
+            id = "vae", filename = "qwen_image_2.1_vae_bf16.safetensors", size = 675509688,
+            sha256 = "BB21F7473051E1AC368515DD3F2E15CD44D7A11748EE8823E1DDCA3E4876B7C9",
+            url = "https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/vae/qwen_image_2.1_vae_bf16.safetensors",
+            label = "High-Detail / RGBA Decoder · VAE BF16",
+            group = ModelGroup.OPTIONAL,
         ),
         ModelEntry(
             id = "text_encoder_w4a8", filename = "qwen3vl_8b_w4a8.safetensors", size = 6312105364,
@@ -119,11 +112,14 @@ object ModelCatalog {
         Tier.UNSUPPORTED -> emptyList()
     }
 
-    /** File aggiuntivi per la modalità Standard (20 step, alta qualità e RGBA). */
-    fun standardAddonIds(): List<String> = listOf("dit_standard", "vae")
+    /** Estensioni opzionali su mobile: Editor foto (mmproj) e Decoder RGBA / alta nitidezza (VAE BF16). */
+    fun optionalAddonIds(): List<String> = listOf("text_encoder_vision", "vae")
 
     /** File aggiuntivo per l'Editor fotografico (visione immagini di riferimento). */
     fun editorAddonIds(): List<String> = listOf("text_encoder_vision")
+
+    /** File aggiuntivo per decodifica RGBA / alta nitidezza. */
+    fun rgbaAddonIds(): List<String> = listOf("vae")
 
     /** File di compatibilità avanzata / alternativi alla RAM rilevata. */
     fun advancedIdsFor(profile: HardwareProfile): List<String> = when (profile.tier) {
@@ -138,12 +134,12 @@ object ModelCatalog {
         Tier.UNSUPPORTED -> emptyList()
     }
 
-    /** Controllo veloce (senza SHA-256) dei file mancanti su disco per la modalità selezionata. */
+    /** Controllo veloce (senza SHA-256) dei file mancanti su disco per la generazione Turbo. */
     fun missingForGeneration(
         context: Context,
         profile: HardwareProfile,
-        variant: String,
         forEditor: Boolean = false,
+        requireFullVae: Boolean = false,
     ): List<ModelEntry> {
         if (profile.tier == Tier.UNSUPPORTED) return emptyList()
         val missing = mutableListOf<ModelEntry>()
@@ -153,8 +149,7 @@ object ModelCatalog {
             return f.isFile && f.length() == e.size
         }
 
-        val ditId = if (variant == InferenceService.VARIANT_STANDARD) "dit_standard" else "dit_turbo"
-        if (!present(ditId)) entry(ditId)?.let { missing += it }
+        if (!present("dit_turbo")) entry("dit_turbo")?.let { missing += it }
 
         val hasAnyTe = present("text_encoder_q4") || present("text_encoder_q3") || present("text_encoder_w4a8")
         if (!hasAnyTe) {
@@ -162,10 +157,11 @@ object ModelCatalog {
             entry(recTe)?.let { missing += it }
         }
 
-        val hasAnyDecoder = present("tae") || present("vae")
-        if (!hasAnyDecoder) {
-            val recDec = if (variant == InferenceService.VARIANT_STANDARD) "vae" else "tae"
-            entry(recDec)?.let { missing += it }
+        if (requireFullVae) {
+            if (!present("vae")) entry("vae")?.let { missing += it }
+        } else {
+            val hasAnyDecoder = present("tae") || present("vae")
+            if (!hasAnyDecoder) entry("tae")?.let { missing += it }
         }
 
         if (forEditor && !present("text_encoder_w4a8") && !present("text_encoder_vision")) {

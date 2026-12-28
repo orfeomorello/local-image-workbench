@@ -89,6 +89,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
         set(v) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, v).apply()
 
+    /** Cancella subito il prompt dallo schermo/RAM appena si preme Genera o Applica modifica. */
+    var clearPromptOnGenerate: Boolean
+        get() = prefs.getBoolean(KEY_CLEAR_PROMPT_ON_GENERATE, true)
+        set(v) = prefs.edit().putBoolean(KEY_CLEAR_PROMPT_ON_GENERATE, v).apply()
+
     /** Onboarding iniziale completato dall'utente. */
     var onboardingDone: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDING_DONE, false)
@@ -111,6 +116,7 @@ class Settings(context: Context) {
         const val KEY_PRIVACY_KEYBOARD = "privacy_keyboard"
         const val KEY_AUTO_WIPE_BG = "auto_wipe_bg"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        const val KEY_CLEAR_PROMPT_ON_GENERATE = "clear_prompt_on_generate"
         const val KEY_ONBOARDING_DONE = "onboarding_done"
     }
 }

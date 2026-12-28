@@ -2,7 +2,6 @@ package com.localimage.workbench
 
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -23,7 +22,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -31,7 +29,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,29 +63,23 @@ private fun formatSize(bytes: Long): String {
 }
 
 /**
- * Tab 3 · Modelli & Download — organizzato chiaramente per l'utente medio:
- * 1. Licenza, spazio libero, Wi-Fi / Offline
- * 2. Sezione TURBO (consigliata · 3 file essenziali + pulsante 1-tap)
- * 3. Sezione STANDARD (opzionale · 20 step + VAE BF16)
- * 4. Estensione Editor foto (opzionale · mmproj)
- * 5. File avanzati e info hardware (richiusi di default)
+ * Tab 3 · Modelli & Download — dedicato esclusivamente ai file modello (100% Turbo su mobile):
+ * 1. Spazio libero e licenza Qwen Research License
+ * 2. Pack TURBO essenziale (3 file + pulsante 1-tap)
+ * 3. Add-on opzionali (Editor foto mmproj + Decoder RGBA / alta nitidezza VAE BF16)
+ * 4. File alternativi (richiusi di default)
  */
 @Composable
 fun ModelsTab(
     profile: HardwareProfile,
     settings: Settings,
-    ram: RamSnapshot,
-    forceCpu: Boolean = false,
-    onForceCpuChange: (Boolean) -> Unit = {},
-    onResetProfile: () -> Unit = {},
-    activeBackendBadge: String = "",
-    activeBackendDetail: String = "",
+    wifiOnly: Boolean,
+    airgap: Boolean,
+    onOpenSettings: () -> Unit = {},
     onStatus: (String) -> Unit,
 ) {
     val ctx = LocalContext.current
     var licenseAccepted by remember { mutableStateOf(settings.licenseAccepted) }
-    var wifiOnly by remember { mutableStateOf(settings.wifiOnly) }
-    var airgap by remember { mutableStateOf(settings.airgap) }
     var showLicense by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
     var freeBytes by remember { mutableStateOf(-1L) }
@@ -116,23 +107,20 @@ fun ModelsTab(
         val base = ModelCatalog.turboIdsFor(profile)
         if (preferExistingQ3) base.map { if (it == "text_encoder_q4") "text_encoder_q3" else it } else base
     }
-    val standardIds = remember { ModelCatalog.standardAddonIds() }
-    val editorIds = remember { ModelCatalog.editorAddonIds() }
+    val optionalIds = remember { ModelCatalog.optionalAddonIds() }
     val advancedIds = remember(profile, preferExistingQ3) {
         val base = ModelCatalog.advancedIdsFor(profile)
         if (preferExistingQ3) base.map { if (it == "text_encoder_q3") "text_encoder_q4" else it } else base
     }
 
     val turboEntries = remember(turboIds) { turboIds.mapNotNull { ModelCatalog.entry(it) } }
-    val standardEntries = remember(standardIds) { standardIds.mapNotNull { ModelCatalog.entry(it) } }
-    val editorEntries = remember(editorIds) { editorIds.mapNotNull { ModelCatalog.entry(it) } }
+    val optionalEntries = remember(optionalIds) { optionalIds.mapNotNull { ModelCatalog.entry(it) } }
     val advancedEntries = remember(advancedIds) { advancedIds.mapNotNull { ModelCatalog.entry(it) } }
 
     var turboMissingCount by remember { mutableIntStateOf(turboEntries.size) }
-    var standardMissingCount by remember { mutableIntStateOf(standardEntries.size) }
-    var editorMissingCount by remember { mutableIntStateOf(editorEntries.size) }
+    var optionalMissingCount by remember { mutableIntStateOf(optionalEntries.size) }
 
-    LaunchedEffect(refreshKey, turboEntries, standardEntries, editorEntries) {
+    LaunchedEffect(refreshKey, turboEntries, optionalEntries) {
         withContext(Dispatchers.IO) {
             freeBytes = ModelCatalog.freeBytes(ctx)
             fun countMissing(list: List<ModelEntry>): Int = list.count { e ->
@@ -140,8 +128,7 @@ fun ModelsTab(
                 !f.isFile || f.length() != e.size
             }
             turboMissingCount = countMissing(turboEntries)
-            standardMissingCount = countMissing(standardEntries)
-            editorMissingCount = countMissing(editorEntries)
+            optionalMissingCount = countMissing(optionalEntries)
         }
     }
 
@@ -160,7 +147,7 @@ fun ModelsTab(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // ---------------------------------------------------------- Licenza + spazio + opzioni download
+        // ---------------------------------------------------------- Licenza + spazio libero
         Card(
             shape = RoundedCornerShape(14.dp),
             border = if (!licenseAccepted) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
@@ -196,34 +183,17 @@ fun ModelsTab(
                         onClick = { showLicense = true },
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
                     ) { Text(stringResource(R.string.models_license_open)) }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(R.string.models_wifi_only), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(checked = wifiOnly, onCheckedChange = { wifiOnly = it; settings.wifiOnly = it })
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(R.string.models_airgap), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = airgap,
-                        onCheckedChange = { on ->
-                            airgap = on
-                            settings.airgap = on
-                            if (on) onStatus(ctx.getString(R.string.models_airgap_blocked))
-                        },
-                    )
+                    if (airgap) {
+                        TextButton(
+                            onClick = onOpenSettings,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                        ) { Text(stringResource(R.string.models_airgap_shortcut)) }
+                    }
                 }
             }
         }
 
-        // ---------------------------------------------------------- 1) SEZIONE TURBO (Consigliata)
+        // ---------------------------------------------------------- 1) PACK TURBO (Essenziale)
         ModelSectionCard(
             title = stringResource(R.string.models_section_turbo_title),
             description = stringResource(R.string.models_section_turbo_desc),
@@ -246,41 +216,18 @@ fun ModelsTab(
             }
         }
 
-        // ---------------------------------------------------------- 2) SEZIONE STANDARD (Opzionale)
+        // ---------------------------------------------------------- 2) ADD-ON OPZIONALI (Editor + RGBA)
         ModelSectionCard(
-            title = stringResource(R.string.models_section_standard_title),
-            description = stringResource(R.string.models_section_standard_desc),
-            missingCount = standardMissingCount,
-            totalCount = standardEntries.size,
-            highlighted = false,
-            packButtonLabel = if (standardMissingCount > 0) stringResource(R.string.models_download_standard) else null,
-            packButtonEnabled = licenseAccepted && !airgap,
-            onPackClick = { startPack(standardIds) },
-        ) {
-            standardEntries.forEach { entry ->
-                ModelRow(
-                    entry = entry,
-                    licenseAccepted = licenseAccepted,
-                    airgap = airgap,
-                    wifiOnly = wifiOnly,
-                    onStatus = onStatus,
-                    onChanged = { refreshKey++ },
-                )
-            }
-        }
-
-        // ---------------------------------------------------------- 3) ESTENSIONE EDITOR FOTO
-        ModelSectionCard(
-            title = stringResource(R.string.models_section_editor_title),
-            description = stringResource(R.string.models_section_editor_desc),
-            missingCount = editorMissingCount,
-            totalCount = editorEntries.size,
+            title = stringResource(R.string.models_section_optional_title),
+            description = stringResource(R.string.models_section_optional_desc),
+            missingCount = optionalMissingCount,
+            totalCount = optionalEntries.size,
             highlighted = false,
             packButtonLabel = null,
             packButtonEnabled = false,
             onPackClick = {},
         ) {
-            editorEntries.forEach { entry ->
+            optionalEntries.forEach { entry ->
                 ModelRow(
                     entry = entry,
                     licenseAccepted = licenseAccepted,
@@ -292,7 +239,7 @@ fun ModelsTab(
             }
         }
 
-        // ---------------------------------------------------------- 4) AVANZATE & INFO DISPOSITIVO
+        // ---------------------------------------------------------- 3) FILE ALTERNATIVI (richiusi)
         TextButton(
             onClick = { showAdvanced = !showAdvanced },
             modifier = Modifier.align(Alignment.Start),
@@ -303,76 +250,12 @@ fun ModelsTab(
             )
             Text(
                 " " + stringResource(
-                    if (showAdvanced) R.string.models_section_advanced_hide else R.string.models_section_advanced_show
+                    if (showAdvanced) R.string.models_section_alt_hide else R.string.models_section_alt_show
                 ),
             )
         }
 
         if (showAdvanced) {
-            val (maxVramGib, maxRamGib) = remember(ram.availMb) { HardwareProfiler.memoryBudgetsGib(ram.availMb) }
-            Card(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(stringResource(R.string.models_hw_heading), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "${stringResource(R.string.models_profile)}: ${profile.name} · ${profile.ramGb} GB RAM",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    val socText = remember {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SOC_MODEL.isNotBlank()) {
-                            "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}".trim()
-                        } else {
-                            "${Build.HARDWARE} (${Build.MODEL})".trim()
-                        }
-                    }
-                    val vulkanLabel = when {
-                        profile.vulkan12 -> stringResource(R.string.models_available)
-                        profile.vulkan -> stringResource(R.string.models_vulkan_below_12)
-                        else -> stringResource(R.string.models_unavailable)
-                    }
-                    Text(
-                        "SoC: $socText · Vulkan: $vulkanLabel · Hexagon: ${yesNo(profile.hexagon)}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (activeBackendBadge.isNotBlank()) {
-                        Text(
-                            stringResource(R.string.backend_active_label, "$activeBackendBadge ($activeBackendDetail)"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Text(
-                        stringResource(R.string.models_pipeline_value, profile.resolution, profile.steps) +
-                            " · " + stringResource(R.string.models_threads, profile.threads) +
-                            " (ARMv8.2 DOTPROD+FP16 · KleidiAI)",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        stringResource(R.string.models_mem_budget, maxVramGib, maxRamGib),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(R.string.settings_cpu_safe_mode), style = MaterialTheme.typography.bodySmall)
-                            Text(
-                                stringResource(R.string.settings_cpu_safe_mode_desc),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = forceCpu, onCheckedChange = onForceCpuChange)
-                    }
-                    if (settings.profileOverride != null) {
-                        OutlinedButton(onClick = onResetProfile) {
-                            Text(stringResource(R.string.models_reset_profile))
-                        }
-                    }
-                }
-            }
             advancedEntries.forEach { entry ->
                 ModelRow(
                     entry = entry,
@@ -473,10 +356,6 @@ private fun ModelSectionCard(
         }
     }
 }
-
-@Composable
-private fun yesNo(v: Boolean): String =
-    stringResource(if (v) R.string.models_available else R.string.models_unavailable)
 
 @Composable
 private fun ModelRow(

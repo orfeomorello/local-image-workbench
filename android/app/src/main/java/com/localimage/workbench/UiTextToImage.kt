@@ -39,11 +39,11 @@ private const val RGBA_PROMPT_PREFIX = "This is an RGBA image with transparency.
 private const val RGBA_PROMPT_SUFFIX = " The image has alpha channel and the background is transparent."
 
 /**
- * Tab 1 · Crea immagine (Text-to-Image) — layout mobile pulito:
+ * Tab 1 · Crea immagine (Text-to-Image, 100% Turbo su mobile):
  * - Avviso diretto se mancano i modelli (1-tap verso Modelli)
- * - Prompt + selettore rapido Turbo / Standard + formato (Quadrata / Verticale / Orizzontale)
+ * - Prompt + formato (Quadrata / Verticale / Orizzontale)
  * - Pulsante primario grande Genera
- * - Opzioni avanzate (negativo, risoluzione esatta, passi, decoder, seed, CFG, RGBA) richiudibili
+ * - Opzioni avanzate (negativo, risoluzione esatta, passi Turbo, decoder, seed, CFG, RGBA) richiudibili
  */
 @Composable
 fun TextToImageTab(
@@ -69,7 +69,6 @@ fun TextToImageTab(
     val ctx = LocalContext.current
     val prompt = SessionStore.t2iPrompt
     val negative = SessionStore.t2iNegative
-    var variant by remember { mutableStateOf(InferenceService.VARIANT_TURBO) }
     var aspect by remember { mutableStateOf("square") }
     var preset by remember(profile.resolution) {
         val match = RESOLUTION_PRESETS.firstOrNull { it.width == profile.resolution && it.height == profile.resolution }
@@ -85,8 +84,13 @@ fun TextToImageTab(
     var resMenu by remember { mutableStateOf(false) }
     val supported = profile.tier != Tier.UNSUPPORTED
 
-    val missingModels = remember(variant, busy) {
-        ModelCatalog.missingForGeneration(ctx, profile, variant, forEditor = false)
+    val missingModels = remember(busy, rgba, decoder) {
+        ModelCatalog.missingForGeneration(
+            ctx,
+            profile,
+            forEditor = false,
+            requireFullVae = rgba || decoder == InferenceService.DECODER_VAE,
+        )
     }
 
     LaunchedEffect(reusedSeedEvent) {
@@ -106,7 +110,7 @@ fun TextToImageTab(
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (missingModels.isNotEmpty()) {
             MissingModelsCard(
-                modeName = if (variant == InferenceService.VARIANT_STANDARD) "Standard" else "Turbo",
+                modeName = "Turbo",
                 missing = missingModels,
                 onOpenModels = onOpenModels,
             )
@@ -121,35 +125,6 @@ fun TextToImageTab(
             modifier = Modifier.fillMaxWidth(),
             minLines = 3,
         )
-
-        // Modalità: Turbo vs Standard
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterChip(
-                selected = variant == InferenceService.VARIANT_TURBO,
-                onClick = {
-                    variant = InferenceService.VARIANT_TURBO
-                    steps = profile.steps
-                    cfgText = "1.0"
-                    decoder = InferenceService.DECODER_TAE
-                },
-                label = { Text(stringResource(R.string.mode_turbo_short)) },
-                modifier = Modifier.weight(1f),
-            )
-            FilterChip(
-                selected = variant == InferenceService.VARIANT_STANDARD,
-                onClick = {
-                    variant = InferenceService.VARIANT_STANDARD
-                    steps = 20
-                    cfgText = "6.0"
-                    decoder = InferenceService.DECODER_VAE
-                },
-                label = { Text(stringResource(R.string.mode_standard_short)) },
-                modifier = Modifier.weight(1f),
-            )
-        }
 
         // Formato semplice: Quadrata / Verticale / Orizzontale
         Row(
@@ -178,8 +153,7 @@ fun TextToImageTab(
 
         Button(
             onClick = {
-                val v = if (variant == InferenceService.VARIANT_STANDARD) InferenceService.VARIANT_STANDARD else InferenceService.VARIANT_TURBO
-                val cfg = cfgText.toFloatOrNull() ?: if (v == InferenceService.VARIANT_STANDARD) 6.0f else 1.0f
+                val cfg = cfgText.toFloatOrNull() ?: 1.0f
                 val seed = seedText.toLongOrNull() ?: -1L
                 val basePrompt = prompt.trim()
                 val finalPrompt = if (rgba) RGBA_PROMPT_PREFIX + basePrompt + RGBA_PROMPT_SUFFIX else basePrompt
@@ -193,7 +167,7 @@ fun TextToImageTab(
                         steps = steps,
                         seed = seed,
                         cfg = cfg,
-                        variant = v,
+                        variant = InferenceService.VARIANT_TURBO,
                         decoder = effectiveDecoder,
                     )
                 )
@@ -261,8 +235,7 @@ fun TextToImageTab(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.steps_label), style = MaterialTheme.typography.labelMedium)
-                        val stepChoices = if (variant == InferenceService.VARIANT_STANDARD) listOf(12, 20) else listOf(4, 6, 8)
-                        stepChoices.forEach { s ->
+                        listOf(4, 6, 8).forEach { s ->
                             FilterChip(
                                 selected = steps == s,
                                 onClick = { steps = s },

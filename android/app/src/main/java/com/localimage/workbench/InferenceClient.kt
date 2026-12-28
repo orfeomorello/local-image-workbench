@@ -432,7 +432,7 @@ object InferenceClient {
             seed = data.getLong(InferenceService.EXTRA_SEED, request?.seed ?: -1L),
             variant = data.getString(InferenceService.EXTRA_VARIANT) ?: request?.variant ?: InferenceService.VARIANT_TURBO,
             backend = data.getString(InferenceService.EXTRA_BACKEND).orEmpty(),
-            prompt = request?.prompt.orEmpty(),
+            prompt = "",
         )
         return bmp to meta
     }

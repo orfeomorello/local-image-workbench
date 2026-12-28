@@ -25,7 +25,6 @@ data class HardwareProfile(
     val vulkan12: Boolean = vulkan,
     val hexagon: Boolean,
     val ditFile: String,
-    val ditStandardFile: String,
     val textEncoderFile: String,
     val visionEncoderFile: String,
     val vaeFile: String,
@@ -57,7 +56,6 @@ data class HardwareProfile(
 
 object HardwareProfiler {
     const val TURBO_DIT = "qwen-image-2.1-turbo-Q4_K_M.gguf"
-    const val STANDARD_DIT = "qwen_image_2.1_Q4_K_M.gguf"
     const val TEXT_ENCODER_Q4 = "Qwen3VL-8B-Instruct-Q4_K_M.gguf"
     const val TEXT_ENCODER_Q3 = "Qwen3-VL-8B-Instruct-Q3_K_M.gguf"
     const val TEXT_ENCODER_W4A8 = "qwen3vl_8b_w4a8.safetensors"
@@ -166,7 +164,7 @@ object HardwareProfiler {
         return when {
             ramGb >= 16 -> HardwareProfile(
                 tier = Tier.TOP, ramGb = ramGb, vulkan = vulkan, vulkan12 = vulkan12, hexagon = hexagon,
-                ditFile = TURBO_DIT, ditStandardFile = STANDARD_DIT,
+                ditFile = TURBO_DIT,
                 textEncoderFile = TEXT_ENCODER_Q4, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = FULL_VAE, taeFile = TAE,
                 resolution = 384, steps = 4, vaeTiling = true, lowMem = false, threads = t,
@@ -174,7 +172,7 @@ object HardwareProfiler {
             )
             ramGb >= 12 -> HardwareProfile(
                 tier = Tier.MID, ramGb = ramGb, vulkan = vulkan, vulkan12 = vulkan12, hexagon = hexagon,
-                ditFile = TURBO_DIT, ditStandardFile = STANDARD_DIT,
+                ditFile = TURBO_DIT,
                 textEncoderFile = TEXT_ENCODER_Q4, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = FULL_VAE, taeFile = TAE,
                 resolution = 320, steps = 4, vaeTiling = true, lowMem = true, threads = t,
@@ -182,7 +180,7 @@ object HardwareProfiler {
             )
             ramGb >= 8 -> HardwareProfile(
                 tier = Tier.ENTRY, ramGb = ramGb, vulkan = vulkan, vulkan12 = vulkan12, hexagon = hexagon,
-                ditFile = TURBO_DIT, ditStandardFile = STANDARD_DIT,
+                ditFile = TURBO_DIT,
                 textEncoderFile = TEXT_ENCODER_Q3, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = TAE, taeFile = TAE,
                 resolution = 256, steps = 4, vaeTiling = true, lowMem = true, threads = t,
@@ -191,7 +189,7 @@ object HardwareProfiler {
             )
             else -> HardwareProfile(
                 tier = Tier.UNSUPPORTED, ramGb = ramGb, vulkan = vulkan, vulkan12 = vulkan12, hexagon = hexagon,
-                ditFile = "", ditStandardFile = "",
+                ditFile = "",
                 textEncoderFile = "", visionEncoderFile = "",
                 vaeFile = "", taeFile = "",
                 resolution = 256, steps = 4, vaeTiling = true, lowMem = true, threads = t,
