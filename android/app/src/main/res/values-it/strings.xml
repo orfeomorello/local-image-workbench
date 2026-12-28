@@ -338,4 +338,6 @@
     <string name="models_section_alt_show">Lettori prompt alternativi</string>
     <string name="models_section_alt_hide">Nascondi lettori prompt alternativi</string>
     <string name="models_airgap_shortcut">Airgap attivo · Impostazioni</string>
+    <string name="models_waiting_wifi">In attesa di Wi-Fi… (disattiva Solo Wi-Fi in Impostazioni per rete mobile)</string>
+    <string name="models_starting_download">Avvio download…</string>
 </resources>

@@ -462,6 +462,21 @@ private fun ModelRow(
                 }
                 if (pct >= 0) {
                     Text(stringResource(R.string.models_downloading, pct), style = MaterialTheme.typography.bodySmall)
+                } else if (running) {
+                    Text(
+                        stringResource(
+                            if (wifiOnly && info?.state == WorkInfo.State.ENQUEUED) R.string.models_waiting_wifi
+                            else R.string.models_starting_download
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (info?.state == WorkInfo.State.FAILED) {
+                val err = info.outputData.getString("error")
+                if (!err.isNullOrBlank()) {
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
 

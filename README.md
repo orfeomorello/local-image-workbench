@@ -10,16 +10,17 @@ A **100% local, offline, Zero-Trace** application for AI text-to-image generatio
 
 ## Highlights
 
-- **Text-to-Image & Multi-Image Editor:** Generate from prompts, edit using **1–3 RGBA reference images**, and paint precise regions with the **Inpainting Mask Brush** (mouse on PC, finger on Android).
+- **Text-to-Image & Iterative Multi-Image Editor:** Generate from prompts, edit using **1–3 RGBA reference images**, paint precise regions with the **Inpainting Mask Brush** (mouse on PC, finger on Android), chain edits in RAM (**Edit this image** / **Continue editing**), and inspect results with a RAM-only **pinch-to-zoom viewer** on Android.
 - **Hardware Acceleration (Vulkan-first):**
   - **PC:** Runs on any **Vulkan 1.1+ GPU** (Intel Arc, AMD Radeon, NVIDIA GeForce) with 3-stage sequential offloading (`--offload-to-cpu`, `--vae-tiling`, Flash Attention Diffusion, `q8_0` prefix cache) so it fits comfortably even on 12–16 GB VRAM GPUs.
-  - **Android:** Automatic 3-tier fallback (**Qualcomm Hexagon NPU `HTP0`** when built with Hexagon SDK → **Vulkan GPU** → **CPU**), with live backend badge, free-RAM indicator, ETA, and adaptive thermal/OOM profiling.
+  - **Android:** **Turbo-only (4–8 steps)** mobile pipeline with automatic 3-tier fallback (**Qualcomm Hexagon NPU `HTP0`** when built with Hexagon SDK → **Vulkan ≥ 1.2 GPU** → **ARMv8.2 DOTPROD+FP16 + KleidiAI CPU** with big.LITTLE performance-core detection), Android UMA memory caps, live backend badge, ETA, and adaptive thermal/OOM profiling.
 - **Zero-Trace Privacy by Default:**
   - Prompts, latents, and generated images stay **in RAM only** — nothing is written to disk or Android Gallery unless explicitly exported.
+  - **Instant prompt clearing** on Android (ON by default): wipes prompt text from screen and RAM the moment you tap Generate / Apply edit.
   - Automatic PNG metadata stripping (`EXIF`/`tEXt`/`iTXt`/`zTXt`/`tIME`) and in-memory buffer wiping.
-  - **Session Wipe** (RAM-only) and **Panic Wipe** (RAM + Encrypted Vault).
+  - **One-tap RAM Wipe** (trash icon in Android top bar / Session Wipe on PC) and **Encrypted Vault** key destruction (**Crypto-shred** / **Destroy entire Vault**).
   - **Encrypted Vault:** AES-256-GCM with a unique key per image (Windows DPAPI / Linux PBKDF2 / Android Keystore StrongBox & TEE), encrypted thumbnails, auto-destroy timers, and crypto-shredding.
-  - **Android Hardening:** `FLAG_SECURE` (blocks screenshots & recents preview), built-in **Privacy Keyboard** (zero `InputConnection` + optional key shuffle), isolated `:inference` process with seccomp-BPF network block, and Vault auto-lock on background.
+  - **Android Hardening & Screen-Lock Persistence:** `FLAG_SECURE` (blocks screenshots & recents preview), built-in **Privacy Keyboard** (zero `InputConnection` + optional key shuffle), isolated `:inference` Foreground Service with seccomp-BPF network block, automatic re-attach & RAM-only result recovery across screen lock, optional *Keep screen awake while generating* toggle, and a dedicated **⚙️ Settings** screen (Privacy, App & Network, System & Hardware).
 - **Multilingual UI:** English and Italian built-in, with extensible locale files.
 
 ---
@@ -79,7 +80,7 @@ The app supports two DiT checkpoints — they are **not duplicates**:
 | `taeqi2_1.safetensors` | Fast TAE decoder (optional, default on speed preset) | 30.6 MB | `6578B31CC5E336233A2C842EBA61B56425BBCAC97C7088705F7C7DB93291887E` |
 | `qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors` | Turbo LoRA (optional) | 913 MB | `208DD43250E1E01467BA190572AE2E7107A7870EC1FF026BC65F791FA1E80E95` |
 
-On Android, the **Models** tab uses GGUF Text Encoders (`Qwen3VL-8B-Instruct-Q4_K_M.gguf` / `Q3_K_M.gguf`) with on-demand `mmproj` for Image Editing to minimize RAM usage.
+On Android, the app runs **Turbo-only** (fast 4–8 steps) using GGUF Text Encoders (`Qwen3VL-8B-Instruct-Q4_K_M.gguf` / `Q3_K_M.gguf`) + `TAEQI2.1`, with optional add-ons for Photo Editing (`mmproj`) and high-detail/RGBA decoding (`VAE BF16`).
 
 ---
 

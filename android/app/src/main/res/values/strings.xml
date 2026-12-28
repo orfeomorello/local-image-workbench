@@ -342,4 +342,6 @@
     <string name="models_section_alt_show">Alternative prompt readers</string>
     <string name="models_section_alt_hide">Hide alternative prompt readers</string>
     <string name="models_airgap_shortcut">Airgap ON · Settings</string>
+    <string name="models_waiting_wifi">Waiting for Wi-Fi… (disable Wi-Fi only in Settings for mobile data)</string>
+    <string name="models_starting_download">Starting download…</string>
 </resources>

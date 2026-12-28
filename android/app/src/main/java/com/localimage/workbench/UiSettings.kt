@@ -7,10 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -18,10 +15,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -56,10 +50,7 @@ fun SettingsScreen(
     activeBackendBadge: String,
     activeBackendDetail: String,
     onReopenOnboarding: () -> Unit,
-    onPanicWipe: (includeVault: Boolean) -> Unit,
 ) {
-    var includeVault by remember { mutableStateOf(false) }
-
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // ---------------------------------------------------------- 1) Privacy & Sicurezza
         Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -221,27 +212,6 @@ fun SettingsScreen(
                         Text(stringResource(R.string.models_reset_profile))
                     }
                 }
-            }
-        }
-
-        // ---------------------------------------------------------- 4) Azzera sessione
-        Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.privacy_session_heading), style = MaterialTheme.typography.titleMedium)
-                Text(
-                    stringResource(R.string.privacy_session_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = includeVault, onCheckedChange = { includeVault = it })
-                    Text(stringResource(R.string.privacy_include_vault), style = MaterialTheme.typography.bodySmall)
-                }
-                Button(
-                    onClick = { onPanicWipe(includeVault) },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.session_reset_button)) }
             }
         }
     }

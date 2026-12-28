@@ -10,16 +10,17 @@ Applicazione **100% locale, offline e Zero-Trace** per generazione text-to-image
 
 ## Funzionalità principali
 
-- **Text-to-Image & Editor multi-immagine:** generazione da prompt, editing con **1–3 immagini di riferimento RGBA** e **Pennello Maschera (Inpainting)** per modificare zone precise (mouse su PC, dito su Android).
+- **Text-to-Image & Editor multi-immagine iterativo:** generazione da prompt, editing con **1–3 immagini di riferimento RGBA**, **Pennello Maschera (Inpainting)** per modificare zone precise (mouse su PC, dito su Android), modifiche a catena solo in RAM (**Modifica questa** / **Continua modifica**) e **visualizzatore Zoom** solo RAM su Android.
 - **Accelerazione Hardware (Vulkan-first):**
   - **PC:** gira su qualsiasi **GPU Vulkan 1.1+** (Intel Arc, AMD Radeon, NVIDIA GeForce) con pipeline sequenziale a 3 stadi (`--offload-to-cpu`, `--vae-tiling`, Flash Attention Diffusion, prefix cache `q8_0`) per funzionare anche su GPU con 12–16 GB di VRAM.
-  - **Android:** catena di fallback automatica a 3 livelli (**Qualcomm Hexagon NPU `HTP0`** se compilato con Hexagon SDK → **GPU Vulkan** → **CPU**), con badge del backend attivo in tempo reale, spia RAM libera, ETA e gestione termica/OOM automatica.
+  - **Android:** pipeline mobile **solo Turbo (4–8 step)** con catena di fallback automatica a 3 livelli (**Qualcomm Hexagon NPU `HTP0`** se compilato con Hexagon SDK → **GPU Vulkan ≥ 1.2** → **CPU ARMv8.2 DOTPROD+FP16 + KleidiAI** con rilevamento core big.LITTLE), limiti memoria Android UMA, badge del backend attivo in tempo reale, ETA e gestione termica/OOM automatica.
 - **Privacy Zero-Trace di default:**
   - Prompt, latenti e immagini generate restano **solo in RAM** — nulla viene salvato su disco o in Galleria Android a meno di un salvataggio esplicito.
+  - **Cancellazione immediata del prompt** su Android (attiva di default): svuota il testo del prompt dallo schermo e dalla RAM appena premi Genera / Applica modifica.
   - Rimozione automatica dei metadati PNG (`EXIF`/`tEXt`/`iTXt`/`zTXt`/`tIME`) e azzeramento dei buffer in memoria.
-  - **Azzera sessione** (solo RAM) e **Panic Wipe** (RAM + distruzione Vault cifrato).
+  - **Pulizia RAM istantanea** (icona cestino rosso in alto su Android / Azzera sessione su PC) e distruzione chiavi del **Vault cifrato** (**Crypto-shred** / **Distruggi tutto il Vault**).
   - **Vault cifrato:** AES-256-GCM con chiave univoca per immagine (Windows DPAPI / Linux PBKDF2 / Android Keystore StrongBox e TEE), miniature cifrate, timer di auto-distruzione e crypto-shredding.
-  - **Sicurezza Android:** `FLAG_SECURE` (blocca screenshot e anteprima app recenti), **Tastiera Privacy integrata** (zero `InputConnection` + tasti mescolabili), processo `:inference` isolato senza rete (seccomp-BPF) e blocco automatico del Vault in background.
+  - **Sicurezza Android e persistenza a schermo spento:** `FLAG_SECURE` (blocca screenshot e anteprima app recenti), **Tastiera Privacy integrata** (zero `InputConnection` + tasti mescolabili), Foreground Service `:inference` isolato senza rete (seccomp-BPF), riaggancio automatico e recupero del risultato in RAM dopo blocco schermo, opzione *Mantieni lo schermo acceso durante la generazione* e schermata dedicata **⚙️ Impostazioni** (Privacy, App e Rete, Sistema e Hardware).
 - **Interfaccia multilingua:** Italiano e Inglese inclusi, estendibile aggiungendo file di lingua.
 
 ---
@@ -79,7 +80,7 @@ L'app supporta due checkpoint DiT — **non sono duplicati**:
 | `taeqi2_1.safetensors` | Decoder veloce TAE (opzionale, predefinito su preset velocità) | 30,6 MB | `6578B31CC5E336233A2C842EBA61B56425BBCAC97C7088705F7C7DB93291887E` |
 | `qwen_image_2.1_turbo_lora_avg_rank_178_bf16.safetensors` | Turbo LoRA (opzionale) | 913 MB | `208DD43250E1E01467BA190572AE2E7107A7870EC1FF026BC65F791FA1E80E95` |
 
-Su Android la scheda **Modelli** usa il Text Encoder in formato GGUF (`Qwen3VL-8B-Instruct-Q4_K_M.gguf` / `Q3_K_M.gguf`) con `mmproj` caricato su richiesta solo per l'Editing, così da ridurre l'uso di RAM.
+Su Android l'app è **solo Turbo** (4–8 step veloci) con Text Encoder GGUF (`Qwen3VL-8B-Instruct-Q4_K_M.gguf` / `Q3_K_M.gguf`) + `TAEQI2.1`, più estensioni opzionali per l'Editor foto (`mmproj`) e la decodifica RGBA / alta nitidezza (`VAE BF16`).
 
 ---
 

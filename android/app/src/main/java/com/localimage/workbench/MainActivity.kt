@@ -35,17 +35,14 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -188,8 +185,6 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
     var wifiOnly by remember { mutableStateOf(settings.wifiOnly) }
     var airgap by remember { mutableStateOf(settings.airgap) }
     var vaultUnlocked by remember { mutableStateOf(!settings.vaultBiometric) }
-    var showPanicDialog by remember { mutableStateOf(false) }
-    var panicIncludeVault by remember { mutableStateOf(false) }
     var ram by remember { mutableStateOf(HardwareProfiler.currentRam(appCtx)) }
 
     fun showMessage(msg: String, isError: Boolean = false) {
@@ -480,18 +475,11 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
         )
     }
 
-    fun panicWipe(includeVault: Boolean) {
+    fun clearSessionRamNow() {
         keyboardController.dismiss()
         InferenceClient.panicWipe(appCtx)
         SessionStore.wipeAll()
-        if (includeVault) {
-            val count = vault.listEntries().size
-            vault.shredAll()
-            refreshVault()
-            showMessage(ctx.getString(R.string.session_reset_vault, count), isError = false)
-        } else {
-            showMessage(ctx.getString(R.string.session_reset_ram), isError = false)
-        }
+        showMessage(ctx.getString(R.string.session_reset_ram), isError = false)
     }
 
     if (!onboardingDone) {
@@ -602,20 +590,14 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                                     contentDescription = stringResource(R.string.nav_settings),
                                 )
                             }
-                            FilledTonalButton(
-                                onClick = {
-                                    keyboardController.dismiss()
-                                    panicIncludeVault = false
-                                    showPanicDialog = true
-                                },
-                                colors = ButtonDefaults.filledTonalButtonColors(
+                            FilledTonalIconButton(
+                                onClick = { clearSessionRamNow() },
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.errorContainer,
                                     contentColor = MaterialTheme.colorScheme.onErrorContainer,
                                 ),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.top_reset_btn))
-                                Text(" " + stringResource(R.string.top_reset_btn), style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -685,7 +667,6 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                             SessionStore.showSettings = false
                             onboardingDone = false
                         },
-                        onPanicWipe = ::panicWipe,
                     )
                 } else when (tab) {
                     0 -> key(resetKey) {
@@ -765,42 +746,6 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                 }
             }
         }
-    }
-
-    if (showPanicDialog) {
-        AlertDialog(
-            onDismissRequest = { showPanicDialog = false },
-            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-            title = { Text(stringResource(R.string.panic_dialog_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.panic_explain_session), style = MaterialTheme.typography.bodySmall)
-                    Text(stringResource(R.string.panic_explain_full), style = MaterialTheme.typography.bodySmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = panicIncludeVault, onCheckedChange = { panicIncludeVault = it })
-                        Text(stringResource(R.string.privacy_include_vault), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showPanicDialog = false
-                        panicWipe(panicIncludeVault)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text(
-                        stringResource(
-                            if (panicIncludeVault) R.string.panic_confirm_full else R.string.panic_confirm_session
-                        )
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPanicDialog = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
     }
 }
 

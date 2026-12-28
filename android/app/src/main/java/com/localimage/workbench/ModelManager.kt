@@ -403,7 +403,7 @@ object ModelManager {
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(netType).build())
                 .setInputData(workDataOf("model_id" to id))
                 .build()
-            wm.enqueueUniqueWork(workName(id), ExistingWorkPolicy.KEEP, req)
+            wm.enqueueUniqueWork(workName(id), ExistingWorkPolicy.REPLACE, req)
         }
         return true
     }
