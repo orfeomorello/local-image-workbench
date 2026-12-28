@@ -167,7 +167,7 @@ object HardwareProfiler {
                 ditFile = TURBO_DIT,
                 textEncoderFile = TEXT_ENCODER_Q4, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = FULL_VAE, taeFile = TAE,
-                resolution = 384, steps = 4, vaeTiling = true, lowMem = false, threads = t,
+                resolution = 384, steps = 8, vaeTiling = true, lowMem = false, threads = t,
                 prefixCacheMode = "q8_0",
             )
             ramGb >= 12 -> HardwareProfile(
@@ -175,7 +175,7 @@ object HardwareProfiler {
                 ditFile = TURBO_DIT,
                 textEncoderFile = TEXT_ENCODER_Q4, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = FULL_VAE, taeFile = TAE,
-                resolution = 320, steps = 4, vaeTiling = true, lowMem = true, threads = t,
+                resolution = 320, steps = 8, vaeTiling = true, lowMem = true, threads = t,
                 prefixCacheMode = "q4_0",
             )
             ramGb >= 8 -> HardwareProfile(
@@ -183,7 +183,7 @@ object HardwareProfiler {
                 ditFile = TURBO_DIT,
                 textEncoderFile = TEXT_ENCODER_Q3, visionEncoderFile = TEXT_ENCODER_VISION,
                 vaeFile = TAE, taeFile = TAE,
-                resolution = 256, steps = 4, vaeTiling = true, lowMem = true, threads = t,
+                resolution = 256, steps = 8, vaeTiling = true, lowMem = true, threads = t,
                 prefixCacheMode = "off",
                 warning = "Profilo Entry (8 GB): usa Qwen3-VL-8B Q3_K_M + TAEQI2.1 + mmap (prefix cache disattivato). Per l'Editor immagini serve anche mmproj.",
             )
@@ -192,7 +192,7 @@ object HardwareProfiler {
                 ditFile = "",
                 textEncoderFile = "", visionEncoderFile = "",
                 vaeFile = "", taeFile = "",
-                resolution = 256, steps = 4, vaeTiling = true, lowMem = true, threads = t,
+                resolution = 256, steps = 8, vaeTiling = true, lowMem = true, threads = t,
                 prefixCacheMode = "off",
                 warning = "Meno di 8 GB di RAM: richiesto fallback a modello 2B-3B o dispositivo diverso.",
             )
@@ -205,7 +205,7 @@ object HardwareProfiler {
         val threads = base.threads
         val forced = when (override) {
             HardwareProfile.OVERRIDE_ENTRY_256 -> profileFor(8, base.vulkan, base.hexagon, threads, base.vulkan12)
-                .copy(resolution = HardwareProfile.ENTRY_MIN_RESOLUTION, steps = 4, vaeTiling = true, lowMem = true)
+                .copy(resolution = HardwareProfile.ENTRY_MIN_RESOLUTION, steps = 8, vaeTiling = true, lowMem = true)
             else -> {
                 val tier = Tier.fromLabel(override) ?: return base
                 if (tier == Tier.UNSUPPORTED) return profileFor(0, base.vulkan, base.hexagon, threads, base.vulkan12)
@@ -258,7 +258,7 @@ object HardwareProfiler {
             profile.tier == Tier.ENTRY && profile.resolution > HardwareProfile.ENTRY_MIN_RESOLUTION ->
                 profile.copy(
                     resolution = HardwareProfile.ENTRY_MIN_RESOLUTION,
-                    steps = 4,
+                    steps = 8,
                     vaeTiling = true,
                     lowMem = true,
                 )
