@@ -57,9 +57,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,7 +77,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
-import java.util.UUID
 
 class MainActivity : FragmentActivity() {
     private val notificationPermission =
@@ -140,6 +136,8 @@ class MainActivity : FragmentActivity() {
             }
         }
 
+        SessionStore.initSessionIfNeeded(this, profile, settings.forceCpuFallback, notice)
+
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -148,100 +146,166 @@ class MainActivity : FragmentActivity() {
                     surfaceVariant = Color(0xFF1C2432),
                 )
             ) {
-                LocalImageWorkbenchApp(profile, notice)
+                LocalImageWorkbenchApp(profile)
             }
         }
     }
+
+    override fun onDestroy() {
+        // Zero-Trace: azzera la RAM solo alla chiusura esplicita dell'app (non su blocco schermo/rotazione).
+        if (isFinishing && !SessionStore.busy) {
+            SessionStore.wipeAll()
+        }
+        super.onDestroy()
+    }
 }
 
-private const val MAX_SESSION_HISTORY = 5
-
 @Composable
-fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: String?) {
+fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
     val ctx = LocalContext.current
-    val settings = remember { Settings(ctx) }
-    val vault = remember { Vault(ctx) }
+    val appCtx = remember(ctx) { ctx.applicationContext }
+    val settings = remember { Settings(appCtx) }
+    val vault = remember { Vault(appCtx) }
     val keyboardController = remember { PrivacyKeyboardController() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val scrollState = rememberScrollState()
     val uiScope = rememberCoroutineScope()
 
-    var profile by remember { mutableStateOf(initialProfile) }
-    var bannerText by remember { mutableStateOf(initialNotice) }
-    var bannerIsError by remember { mutableStateOf(initialNotice != null) }
+    val profile = SessionStore.activeProfile ?: initialProfile
+    val busy = SessionStore.busy
+    val tab = SessionStore.tab
+    val resetKey = SessionStore.resetKey
+
     var onboardingDone by remember { mutableStateOf(settings.onboardingDone) }
-    var busy by remember { mutableStateOf(false) }
-    var progress by remember { mutableStateOf<InferenceProgress?>(null) }
-    var stageStartMs by remember { mutableLongStateOf(0L) }
-    var currentStage by remember { mutableStateOf("") }
-    val sessionHistory = remember { mutableStateListOf<SessionItem>() }
-    var activeItem by remember { mutableStateOf<SessionItem?>(null) }
-    var reusedSeedEvent by remember { mutableStateOf<Pair<Long, Int>?>(null) }
-    var seedSeq by remember { mutableIntStateOf(0) }
-    var pendingEditBitmapEvent by remember { mutableStateOf<Pair<Bitmap, Int>?>(null) }
-    var editSeq by remember { mutableIntStateOf(0) }
-    var tab by remember { mutableIntStateOf(0) }
-    var resetKey by remember { mutableIntStateOf(0) }
     var vaultEntries by remember { mutableStateOf(vault.listEntries()) }
     var privacyKeyboard by remember { mutableStateOf(settings.privacyKeyboard) }
     var autoWipeBg by remember { mutableStateOf(settings.autoWipeBackground) }
-    var forceCpuFallback by remember { mutableStateOf(settings.forceCpuFallback) }
-    var lastLaunchMs by remember { mutableLongStateOf(0L) }
-    var lastActiveBackend by remember { mutableStateOf("") }
+    var keepScreenOn by remember { mutableStateOf(settings.keepScreenOn) }
     var vaultUnlocked by remember { mutableStateOf(!settings.vaultBiometric) }
     var showPanicDialog by remember { mutableStateOf(false) }
     var panicIncludeVault by remember { mutableStateOf(false) }
-    var ram by remember { mutableStateOf(HardwareProfiler.currentRam(ctx)) }
-    var activeBackendBadge by remember {
-        mutableStateOf(
-            ctx.getString(
-                when {
-                    settings.forceCpuFallback -> R.string.backend_cpu_safe_badge
-                    initialProfile.vulkan12 -> R.string.backend_pending_vulkan
-                    else -> R.string.backend_pending_cpu
-                }
-            )
-        )
-    }
-    var activeBackendDetail by remember {
-        mutableStateOf(
-            ctx.getString(
-                if (settings.forceCpuFallback) R.string.backend_cpu_safe_detail else R.string.backend_not_yet_probed
-            )
-        )
-    }
+    var ram by remember { mutableStateOf(HardwareProfiler.currentRam(appCtx)) }
 
     fun showMessage(msg: String, isError: Boolean = false) {
-        bannerText = msg
-        bannerIsError = isError
+        SessionStore.showMessage(msg, isError)
     }
 
     fun setForceCpu(enabled: Boolean) {
-        forceCpuFallback = enabled
-        settings.forceCpuFallback = enabled
-        if (enabled) {
-            activeBackendBadge = ctx.getString(R.string.backend_cpu_safe_badge)
-            activeBackendDetail = ctx.getString(R.string.backend_cpu_safe_detail)
-        } else {
-            activeBackendBadge = ctx.getString(
-                if (profile.vulkan12) R.string.backend_pending_vulkan else R.string.backend_pending_cpu
-            )
-            activeBackendDetail = ctx.getString(R.string.backend_not_yet_probed)
-        }
+        SessionStore.applyForceCpu(LocaleHelper.wrap(appCtx), settings, profile, enabled)
     }
 
     fun resetAutoProfile() {
         settings.profileOverride = null
-        profile = HardwareProfiler.detect(ctx)
+        val detected = HardwareProfiler.detect(appCtx)
+        SessionStore.activeProfile = detected
         showMessage(
-            ctx.getString(R.string.profile_reset_done, profile.name, profile.ramGb, profile.resolution),
+            ctx.getString(R.string.profile_reset_done, detected.name, detected.ramGb, detected.resolution),
             isError = false,
         )
     }
 
+    fun handleLmkd() {
+        SessionStore.busy = false
+        SessionStore.progress = null
+        SessionStore.stageStartMs = 0L
+        val launchTs = SessionStore.lastLaunchMs
+        val diedStage = SessionStore.currentStage
+        val curProfile = SessionStore.activeProfile ?: initialProfile
+        val wasGpu = !SessionStore.forceCpuFallback && (
+            SessionStore.lastActiveBackend.contains("Vulkan", ignoreCase = true) ||
+                SessionStore.lastActiveBackend.contains("Hexagon", ignoreCase = true) ||
+                (SessionStore.lastActiveBackend.isBlank() && curProfile.vulkan)
+            )
+        // Attende brevemente che ActivityManager registri l'ApplicationExitInfo reale.
+        mainHandler.postDelayed({
+            val locCtx = LocaleHelper.wrap(appCtx)
+            val report = ProcessHealth.latestInferenceExit(appCtx, launchTs)
+            val freshRam = HardwareProfiler.currentRam(appCtx)
+            ram = freshRam
+            settings.lastLmkdCheck = System.currentTimeMillis()
+            val rssNote = if (report != null && report.rssMb > 0L) " · RSS ${report.rssMb} MB" else ""
+
+            if (report != null && report.isNativeCrash && !report.isLowMemory) {
+                val baseSig = report.signalName ?: report.description
+                val diagParts = listOfNotNull(
+                    baseSig,
+                    diedStage.takeIf { it.isNotBlank() }?.let { "stage=$it" },
+                    report.crashHint,
+                ).joinToString(" · ")
+                if (wasGpu) {
+                    SessionStore.applyForceCpu(locCtx, settings, curProfile, true)
+                    SessionStore.showMessage(locCtx.getString(R.string.native_crash_switched_cpu, diagParts), isError = true)
+                } else {
+                    SessionStore.showMessage(locCtx.getString(R.string.native_crash_detail, diagParts), isError = true)
+                }
+            } else if (wasGpu) {
+                SessionStore.applyForceCpu(locCtx, settings, curProfile, true)
+                SessionStore.showMessage(locCtx.getString(R.string.lmkd_switched_cpu, rssNote), isError = true)
+            } else {
+                val down = HardwareProfiler.downgrade(curProfile)
+                if (down != null) {
+                    SessionStore.activeProfile = down
+                    settings.profileOverride = down.overrideLabel
+                    SessionStore.showMessage(locCtx.getString(R.string.lmkd_downgraded, down.name, down.resolution), isError = true)
+                } else {
+                    SessionStore.showMessage(
+                        locCtx.getString(R.string.lmkd_no_further_downgrade_detail, freshRam.availMb / 1024f, rssNote),
+                        isError = true,
+                    )
+                }
+            }
+        }, 350L)
+    }
+
+    fun tryAttachRunningService() {
+        if (SessionStore.busy || InferenceClient.isBound) return
+        var wasLiveAttached = false
+        InferenceClient.attachIfRunning(
+            context = appCtx,
+            onAttached = { w, h, seed, variant, startMs ->
+                wasLiveAttached = true
+                val locCtx = LocaleHelper.wrap(appCtx)
+                SessionStore.busy = true
+                SessionStore.activeWidth = w
+                SessionStore.activeHeight = h
+                SessionStore.activeSeed = seed
+                SessionStore.activeVariant = variant
+                SessionStore.lastLaunchMs = startMs
+                SessionStore.stageStartMs = startMs
+                if (SessionStore.tab >= 2) SessionStore.tab = 0
+                SessionStore.showMessage(locCtx.getString(R.string.status_reattached), isError = false)
+            },
+            onProgress = { p -> SessionStore.handleProgress(p) },
+            onDone = { bmp, meta ->
+                val locCtx = LocaleHelper.wrap(appCtx)
+                SessionStore.handleDone(locCtx, bmp, meta, recovered = !wasLiveAttached)
+                if (bmp != null && SessionStore.tab >= 2) SessionStore.tab = 0
+            },
+            onError = { msg -> SessionStore.handleError(msg) },
+            onLmkd = { handleLmkd() },
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        tryAttachRunningService()
+    }
+
+    // Mantiene lo schermo acceso (se attivato) SOLO durante una generazione attiva.
+    DisposableEffect(busy, keepScreenOn) {
+        val win = ctx.findActivity()?.window
+        if (busy && keepScreenOn) {
+            win?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            win?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     LaunchedEffect(busy, tab) {
         while (true) {
-            ram = HardwareProfiler.currentRam(ctx)
+            ram = HardwareProfiler.currentRam(appCtx)
             delay(if (busy) 2000L else 5000L)
         }
     }
@@ -255,60 +319,45 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
         keyboardController.dismiss()
     }
 
-    fun clearAllSessionBitmaps() {
-        val current = activeItem
-        if (current != null && sessionHistory.none { it.id == current.id }) {
-            wipeBitmap(current.bitmap)
-        }
-        sessionHistory.forEach { wipeBitmap(it.bitmap) }
-        sessionHistory.clear()
-        activeItem = null
-        pendingEditBitmapEvent?.let { wipeBitmap(it.first) }
-        pendingEditBitmapEvent = null
-    }
-
-    fun clearActiveFromRam() {
-        val current = activeItem ?: return
-        sessionHistory.removeAll { it.id == current.id }
-        wipeBitmap(current.bitmap)
-        activeItem = sessionHistory.firstOrNull()
-    }
-
-    // Auto-lock del Vault e (opzionale) wipe RAM quando l'app passa in background.
+    // Auto-lock del Vault e (opzionale) wipe RAM in background; riaggancio automatico al ritorno.
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, autoWipeBg, busy) {
+    DisposableEffect(lifecycleOwner, autoWipeBg) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                keyboardController.dismiss()
-                if (settings.vaultBiometric) vaultUnlocked = false
-                if (autoWipeBg && !busy) {
-                    clearAllSessionBitmaps()
-                    resetKey++
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    keyboardController.dismiss()
+                    if (settings.vaultBiometric) vaultUnlocked = false
+                    if (autoWipeBg && !SessionStore.busy) {
+                        SessionStore.wipeAll()
+                    }
                 }
+                Lifecycle.Event.ON_RESUME -> {
+                    ram = HardwareProfiler.currentRam(appCtx)
+                    tryAttachRunningService()
+                }
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    DisposableEffect(Unit) {
-        onDispose { clearAllSessionBitmaps() }
-    }
-
     // Gestione termica: avvisa e riduce i thread su SEVERE / CRITICAL.
-    DisposableEffect(ctx) {
-        val pm = ctx.getSystemService(Context.POWER_SERVICE) as PowerManager
+    DisposableEffect(appCtx) {
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
         val listener = PowerManager.OnThermalStatusChangedListener { thermal ->
             if (thermal >= PowerManager.THERMAL_STATUS_SEVERE) {
-                val reduced = HardwareProfiler.threadsForThermal(profile, thermal)
-                profile = HardwareProfiler.withThreads(profile, reduced)
-                val msg = ctx.getString(
+                val cur = SessionStore.activeProfile ?: initialProfile
+                val reduced = HardwareProfiler.threadsForThermal(cur, thermal)
+                SessionStore.activeProfile = HardwareProfiler.withThreads(cur, reduced)
+                val locCtx = LocaleHelper.wrap(appCtx)
+                val msg = locCtx.getString(
                     if (thermal >= PowerManager.THERMAL_STATUS_CRITICAL) R.string.thermal_critical else R.string.thermal_severe
                 )
-                showMessage(msg, isError = true)
+                SessionStore.showMessage(msg, isError = true)
             }
         }
-        pm.addThermalStatusListener(ctx.mainExecutor, listener)
+        pm.addThermalStatusListener(appCtx.mainExecutor, listener)
         onDispose { pm.removeThermalStatusListener(listener) }
     }
 
@@ -317,149 +366,63 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
     }
 
     fun launchInference(request: InferenceRequest) {
-        if (busy) return
+        if (SessionStore.busy) return
         keyboardController.dismiss()
-        busy = true
-        bannerText = null
-        ram = HardwareProfiler.currentRam(ctx)
+        SessionStore.busy = true
+        SessionStore.bannerText = null
+        ram = HardwareProfiler.currentRam(appCtx)
         val resolvedSeed = if (request.seed < 0L) {
             SecureRandom().nextInt(Int.MAX_VALUE - 1).toLong() + 1L
         } else {
             request.seed
         }
-        val effectiveRequest = request.copy(seed = resolvedSeed, forceCpu = forceCpuFallback)
-        activeItem = null
-        currentStage = "probe"
-        lastLaunchMs = System.currentTimeMillis()
-        lastActiveBackend = ""
-        stageStartMs = lastLaunchMs
-        progress = InferenceProgress("probe", "", 0, 0)
+        val effectiveRequest = request.copy(seed = resolvedSeed, forceCpu = SessionStore.forceCpuFallback)
+        SessionStore.activePrompt = effectiveRequest.prompt
+        SessionStore.activeSeed = resolvedSeed
+        SessionStore.activeWidth = effectiveRequest.width
+        SessionStore.activeHeight = effectiveRequest.height
+        SessionStore.activeVariant = effectiveRequest.variant
+        SessionStore.activeItem = null
+        SessionStore.currentStage = "probe"
+        val now = System.currentTimeMillis()
+        SessionStore.lastLaunchMs = now
+        SessionStore.lastActiveBackend = ""
+        SessionStore.stageStartMs = now
+        SessionStore.progress = InferenceProgress("probe", "", 0, 0)
         InferenceClient.run(
-            context = ctx,
+            context = appCtx,
             request = effectiveRequest,
-            onProgress = { p ->
-                if (p.stage == "probe" && p.detail.isNotBlank()) {
-                    lastActiveBackend = p.detail
-                }
-                if (p.stage == InferenceService.STAGE_BACKEND) {
-                    activeBackendBadge = p.detail.substringBefore('|', p.detail)
-                    activeBackendDetail = p.detail.substringAfter('|', p.detail)
-                    lastActiveBackend = activeBackendBadge
-                }
-                if (p.stage != currentStage) {
-                    currentStage = p.stage
-                    stageStartMs = System.currentTimeMillis()
-                }
-                progress = p
+            onProgress = { p -> SessionStore.handleProgress(p) },
+            onDone = { bmp, meta ->
+                SessionStore.handleDone(LocaleHelper.wrap(appCtx), bmp, meta, recovered = false)
             },
-            onDone = { bmp ->
-                busy = false
-                progress = null
-                stageStartMs = 0L
-                if (bmp != null) {
-                    val item = SessionItem(
-                        id = UUID.randomUUID().toString(),
-                        bitmap = bmp,
-                        prompt = effectiveRequest.prompt,
-                        seed = resolvedSeed,
-                        width = effectiveRequest.width,
-                        height = effectiveRequest.height,
-                        variant = effectiveRequest.variant,
-                        backend = activeBackendBadge,
-                        createdAt = System.currentTimeMillis(),
-                    )
-                    sessionHistory.add(0, item)
-                    while (sessionHistory.size > MAX_SESSION_HISTORY) {
-                        val evicted = sessionHistory.removeAt(sessionHistory.lastIndex)
-                        wipeBitmap(evicted.bitmap)
-                    }
-                    activeItem = item
-                    showMessage(ctx.getString(R.string.status_completed), isError = false)
-                } else {
-                    showMessage(ctx.getString(R.string.status_decode_failed), isError = true)
-                }
-            },
-            onError = { msg ->
-                busy = false
-                progress = null
-                stageStartMs = 0L
-                showMessage(msg, isError = true)
-            },
-            onLmkd = {
-                busy = false
-                progress = null
-                stageStartMs = 0L
-                val launchTs = lastLaunchMs
-                val diedStage = currentStage
-                val wasGpu = !forceCpuFallback && (
-                    lastActiveBackend.contains("Vulkan", ignoreCase = true) ||
-                        lastActiveBackend.contains("Hexagon", ignoreCase = true) ||
-                        (lastActiveBackend.isBlank() && profile.vulkan)
-                    )
-                // Attende brevemente che ActivityManager registri l'ApplicationExitInfo reale.
-                mainHandler.postDelayed({
-                    val report = ProcessHealth.latestInferenceExit(ctx, launchTs)
-                    val freshRam = HardwareProfiler.currentRam(ctx)
-                    ram = freshRam
-                    settings.lastLmkdCheck = System.currentTimeMillis()
-                    val rssNote = if (report != null && report.rssMb > 0L) " · RSS ${report.rssMb} MB" else ""
-
-                    if (report != null && report.isNativeCrash && !report.isLowMemory) {
-                        val baseSig = report.signalName ?: report.description
-                        val diagParts = listOfNotNull(
-                            baseSig,
-                            diedStage.takeIf { it.isNotBlank() }?.let { "stage=$it" },
-                            report.crashHint,
-                        ).joinToString(" · ")
-                        if (wasGpu) {
-                            setForceCpu(true)
-                            showMessage(ctx.getString(R.string.native_crash_switched_cpu, diagParts), isError = true)
-                        } else {
-                            showMessage(ctx.getString(R.string.native_crash_detail, diagParts), isError = true)
-                        }
-                    } else if (wasGpu) {
-                        setForceCpu(true)
-                        showMessage(ctx.getString(R.string.lmkd_switched_cpu, rssNote), isError = true)
-                    } else {
-                        val down = HardwareProfiler.downgrade(profile)
-                        if (down != null) {
-                            profile = down
-                            settings.profileOverride = down.overrideLabel
-                            showMessage(ctx.getString(R.string.lmkd_downgraded, down.name, down.resolution), isError = true)
-                        } else {
-                            showMessage(
-                                ctx.getString(R.string.lmkd_no_further_downgrade_detail, freshRam.availMb / 1024f, rssNote),
-                                isError = true,
-                            )
-                        }
-                    }
-                }, 350L)
-            },
+            onError = { msg -> SessionStore.handleError(msg) },
+            onLmkd = { handleLmkd() },
         )
     }
 
     fun cancelInference() {
-        InferenceClient.cancel(ctx)
+        InferenceClient.cancel(appCtx)
         showMessage(ctx.getString(R.string.status_cancelling), isError = false)
         // Safety fallback: sblocca la UI se il servizio non risponde entro 5s.
         mainHandler.postDelayed({
-            if (busy) {
-                InferenceClient.panicWipe(ctx)
-                busy = false
-                progress = null
-                stageStartMs = 0L
-                showMessage(ctx.getString(R.string.status_cancelled), isError = false)
+            if (SessionStore.busy) {
+                InferenceClient.panicWipe(appCtx)
+                SessionStore.busy = false
+                SessionStore.progress = null
+                SessionStore.stageStartMs = 0L
+                SessionStore.showMessage(LocaleHelper.wrap(appCtx).getString(R.string.status_cancelled), isError = false)
             }
         }, 5000L)
     }
 
     fun saveToVault(ttlSeconds: Long) {
-        val bmp = activeItem?.bitmap ?: return
+        val bmp = SessionStore.activeItem?.bitmap ?: return
         val png = pngOf(bmp)
         val thumb = thumbnailPngOf(bmp)
         try {
             val id = vault.save(png, ttlSeconds, thumb)
-            if (ttlSeconds > 0) VaultSweeper.scheduleOneShot(ctx, id, ttlSeconds)
+            if (ttlSeconds > 0) VaultSweeper.scheduleOneShot(appCtx, id, ttlSeconds)
         } finally {
             png.fill(0)
             thumb.fill(0)
@@ -474,19 +437,19 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
     }
 
     fun reuseSeed(seed: Long) {
-        seedSeq++
-        reusedSeedEvent = seed to seedSeq
+        SessionStore.seedSeq++
+        SessionStore.reusedSeedEvent = seed to SessionStore.seedSeq
         showMessage(ctx.getString(R.string.seed_reused_status, seed), isError = false)
     }
 
     fun continueEditingActive(fromEditor: Boolean) {
-        val bmp = activeItem?.bitmap ?: return
+        val bmp = SessionStore.activeItem?.bitmap ?: return
         if (bmp.isRecycled) return
         val copy = bmp.copy(Bitmap.Config.ARGB_8888, true) ?: return
-        pendingEditBitmapEvent?.let { wipeBitmap(it.first) }
-        editSeq++
-        pendingEditBitmapEvent = copy to editSeq
-        tab = 1
+        SessionStore.pendingEditBitmapEvent?.let { wipeBitmap(it.first) }
+        SessionStore.editSeq++
+        SessionStore.pendingEditBitmapEvent = copy to SessionStore.editSeq
+        SessionStore.tab = 1
         uiScope.launch { scrollState.animateScrollTo(0) }
         showMessage(
             ctx.getString(if (fromEditor) R.string.continue_editing_status else R.string.sent_to_editor_status),
@@ -496,12 +459,8 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
 
     fun panicWipe(includeVault: Boolean) {
         keyboardController.dismiss()
-        InferenceClient.panicWipe(ctx)
-        clearAllSessionBitmaps()
-        busy = false
-        progress = null
-        stageStartMs = 0L
-        resetKey++
+        InferenceClient.panicWipe(appCtx)
+        SessionStore.wipeAll()
         if (includeVault) {
             val count = vault.listEntries().size
             vault.shredAll()
@@ -541,25 +500,25 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                     NavigationBar {
                         NavigationBarItem(
                             selected = tab == 0,
-                            onClick = { tab = 0 },
+                            onClick = { SessionStore.tab = 0 },
                             icon = { Icon(Icons.Filled.Create, contentDescription = stringResource(R.string.nav_t2i)) },
                             label = { Text(stringResource(R.string.nav_t2i)) },
                         )
                         NavigationBarItem(
                             selected = tab == 1,
-                            onClick = { tab = 1 },
+                            onClick = { SessionStore.tab = 1 },
                             icon = { Icon(Icons.Filled.Edit, contentDescription = stringResource(R.string.nav_edit)) },
                             label = { Text(stringResource(R.string.nav_edit)) },
                         )
                         NavigationBarItem(
                             selected = tab == 2,
-                            onClick = { tab = 2 },
+                            onClick = { SessionStore.tab = 2 },
                             icon = { Icon(Icons.Filled.Build, contentDescription = stringResource(R.string.nav_models)) },
                             label = { Text(stringResource(R.string.nav_models)) },
                         )
                         NavigationBarItem(
                             selected = tab == 3,
-                            onClick = { tab = 3 },
+                            onClick = { SessionStore.tab = 3 },
                             icon = { Icon(Icons.Filled.Lock, contentDescription = stringResource(R.string.nav_vault)) },
                             label = { Text(stringResource(R.string.nav_vault)) },
                         )
@@ -584,7 +543,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Badge(activeBackendBadge)
+                            Badge(SessionStore.activeBackendBadge)
                             Badge(stringResource(R.string.top_zero_trace))
                         }
                     }
@@ -606,11 +565,11 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                 }
 
                 // Banner di stato / errore sempre visibile in alto e richiudibile
-                bannerText?.let { msg ->
+                SessionStore.bannerText?.let { msg ->
                     Card(
                         shape = RoundedCornerShape(12.dp),
                         colors = CardDefaults.cardColors(
-                            containerColor = if (bannerIsError) {
+                            containerColor = if (SessionStore.bannerIsError) {
                                 MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
                             } else {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
@@ -618,7 +577,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                         ),
                         border = BorderStroke(
                             1.dp,
-                            if (bannerIsError) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                            if (SessionStore.bannerIsError) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
                             else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
                         ),
                         modifier = Modifier.fillMaxWidth(),
@@ -632,7 +591,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f),
                             )
-                            IconButton(onClick = { bannerText = null }) {
+                            IconButton(onClick = { SessionStore.bannerText = null }) {
                                 Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.dismiss))
                             }
                         }
@@ -643,22 +602,22 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                     0 -> key(resetKey) {
                         TextToImageTab(
                             profile = profile,
-                            activeItem = activeItem,
-                            history = sessionHistory,
+                            activeItem = SessionStore.activeItem,
+                            history = SessionStore.sessionHistory,
                             busy = busy,
-                            progress = progress,
-                            activeBackend = activeBackendBadge,
-                            stageStartMs = stageStartMs,
+                            progress = SessionStore.progress,
+                            activeBackend = SessionStore.activeBackendBadge,
+                            stageStartMs = SessionStore.stageStartMs,
                             usePrivacyKeyboard = privacyKeyboard,
-                            reusedSeedEvent = reusedSeedEvent,
-                            onOpenModels = { tab = 2 },
-                            onSelectHistory = { activeItem = it },
+                            reusedSeedEvent = SessionStore.reusedSeedEvent,
+                            onOpenModels = { SessionStore.tab = 2 },
+                            onSelectHistory = { SessionStore.activeItem = it },
                             onReuseSeed = ::reuseSeed,
                             onContinueEdit = { continueEditingActive(fromEditor = false) },
                             onGenerate = ::launchInference,
                             onCancel = ::cancelInference,
                             onClearRam = {
-                                clearActiveFromRam()
+                                SessionStore.clearActiveFromRam()
                                 showMessage(ctx.getString(R.string.status_cleared_ram), isError = false)
                             },
                             onSaveVault = ::saveToVault,
@@ -670,24 +629,24 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                     1 -> key(resetKey) {
                         EditorTab(
                             profile = profile,
-                            activeItem = activeItem,
-                            history = sessionHistory,
+                            activeItem = SessionStore.activeItem,
+                            history = SessionStore.sessionHistory,
                             busy = busy,
-                            progress = progress,
-                            activeBackend = activeBackendBadge,
-                            stageStartMs = stageStartMs,
+                            progress = SessionStore.progress,
+                            activeBackend = SessionStore.activeBackendBadge,
+                            stageStartMs = SessionStore.stageStartMs,
                             usePrivacyKeyboard = privacyKeyboard,
-                            reusedSeedEvent = reusedSeedEvent,
-                            pendingEditBitmapEvent = pendingEditBitmapEvent,
-                            onConsumePendingEdit = { pendingEditBitmapEvent = null },
-                            onOpenModels = { tab = 2 },
-                            onSelectHistory = { activeItem = it },
+                            reusedSeedEvent = SessionStore.reusedSeedEvent,
+                            pendingEditBitmapEvent = SessionStore.pendingEditBitmapEvent,
+                            onConsumePendingEdit = { SessionStore.pendingEditBitmapEvent = null },
+                            onOpenModels = { SessionStore.tab = 2 },
+                            onSelectHistory = { SessionStore.activeItem = it },
                             onReuseSeed = ::reuseSeed,
                             onContinueEdit = { continueEditingActive(fromEditor = true) },
                             onGenerate = ::launchInference,
                             onCancel = ::cancelInference,
                             onClearRam = {
-                                clearActiveFromRam()
+                                SessionStore.clearActiveFromRam()
                                 showMessage(ctx.getString(R.string.status_cleared_ram), isError = false)
                             },
                             onSaveVault = ::saveToVault,
@@ -701,11 +660,11 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                         profile = profile,
                         settings = settings,
                         ram = ram,
-                        forceCpu = forceCpuFallback,
+                        forceCpu = SessionStore.forceCpuFallback,
                         onForceCpuChange = ::setForceCpu,
                         onResetProfile = ::resetAutoProfile,
-                        activeBackendBadge = activeBackendBadge,
-                        activeBackendDetail = activeBackendDetail,
+                        activeBackendBadge = SessionStore.activeBackendBadge,
+                        activeBackendDetail = SessionStore.activeBackendDetail,
                         onStatus = { showMessage(it, isError = false) },
                     )
                     else -> VaultPrivacyTab(
@@ -719,7 +678,9 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile, initialNotice: Strin
                         onPrivacyKeyboardChange = { privacyKeyboard = it; settings.privacyKeyboard = it },
                         autoWipeBg = autoWipeBg,
                         onAutoWipeBgChange = { autoWipeBg = it; settings.autoWipeBackground = it },
-                        forceCpu = forceCpuFallback,
+                        keepScreenOn = keepScreenOn,
+                        onKeepScreenOnChange = { keepScreenOn = it; settings.keepScreenOn = it },
+                        forceCpu = SessionStore.forceCpuFallback,
                         onForceCpuChange = ::setForceCpu,
                         onReopenOnboarding = { onboardingDone = false },
                         onVaultChanged = ::refreshVault,

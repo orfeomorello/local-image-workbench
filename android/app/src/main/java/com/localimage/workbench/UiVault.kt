@@ -66,6 +66,8 @@ fun VaultPrivacyTab(
     onPrivacyKeyboardChange: (Boolean) -> Unit,
     autoWipeBg: Boolean,
     onAutoWipeBgChange: (Boolean) -> Unit,
+    keepScreenOn: Boolean = false,
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
     forceCpu: Boolean = false,
     onForceCpuChange: (Boolean) -> Unit = {},
     onReopenOnboarding: () -> Unit = {},
@@ -326,6 +328,22 @@ fun VaultPrivacyTab(
                 ) {
                     Text(stringResource(R.string.privacy_autowipe_bg), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     Switch(checked = autoWipeBg, onCheckedChange = onAutoWipeBgChange)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.settings_keep_screen_on), style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            stringResource(R.string.settings_keep_screen_on_desc),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = keepScreenOn, onCheckedChange = onKeepScreenOnChange)
                 }
 
                 Row(

@@ -54,11 +54,16 @@ class InferenceService : Service() {
         const val EXTRA_INPAINT_STRENGTH = "inpaint_strength"
         const val EXTRA_REPLY = "reply"
         const val EXTRA_SHM = "shm"
+        const val EXTRA_BACKEND = "backend"
+        const val EXTRA_START_MS = "start_ms"
 
         const val MSG_GENERATE = 4
+        const val MSG_ATTACH = 5
         const val MSG_PROGRESS = 1
         const val MSG_DONE = 2
         const val MSG_ERROR = 3
+        const val MSG_IDLE = 6
+        const val MSG_ATTACHED = 7
 
         const val VARIANT_TURBO = "turbo"
         const val VARIANT_STANDARD = "standard"
@@ -74,6 +79,8 @@ class InferenceService : Service() {
         private const val CHANNEL = "qwen21_inference"
         private const val NOTIF_ID = 1
         private const val WAKE_LOCK_TIMEOUT_MS = 15 * 60 * 1000L
+        private const val PENDING_RESULT_TIMEOUT_MS = 10 * 60 * 1000L
+        private const val PENDING_ERROR_TIMEOUT_MS = 2 * 60 * 1000L
 
         @JvmStatic
         external fun nativeInit(
@@ -150,9 +157,14 @@ class InferenceService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val stateLock = Any()
     private val incoming = Messenger(object : Handler(Looper.getMainLooper()) {
         override fun handleMessage(msg: Message) {
-            if (msg.what == MSG_GENERATE) handleGenerate(msg.data)
+            when (msg.what) {
+                MSG_GENERATE -> handleGenerate(msg.data)
+                MSG_ATTACH -> handleAttach(msg.data)
+            }
         }
     })
     private var activeJob: Job? = null
@@ -168,6 +180,38 @@ class InferenceService : Service() {
 
     @Volatile
     private var reply: Messenger? = null
+
+    // Stato live + buffer risultato in RAM (solo se il processo UI muore mentre lo schermo e' bloccato).
+    private var jobWidth: Int = 0
+    private var jobHeight: Int = 0
+    private var jobSeed: Long = -1L
+    private var jobVariant: String = VARIANT_TURBO
+    private var jobStartMs: Long = 0L
+    private var lastStage: String = "probe"
+    private var lastDetail: String = ""
+    private var lastCompleted: Long = 0L
+    private var lastTotal: Long = 0L
+    private var lastBackendPayload: String = ""
+    private var pendingResultShm: SharedMemory? = null
+    private var pendingResultMeta: InferenceResultMeta? = null
+    private var pendingError: String? = null
+
+    private val pendingExpiryRunnable = Runnable {
+        clearPendingState()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(NOTIF_ID)
+        if (activeJob?.isActive != true) stopSelf()
+    }
+
+    private fun clearPendingState() {
+        mainHandler.removeCallbacks(pendingExpiryRunnable)
+        synchronized(stateLock) {
+            runCatching { pendingResultShm?.close() }
+            pendingResultShm = null
+            pendingResultMeta = null
+            pendingError = null
+        }
+    }
 
     private fun startFg(notif: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -201,6 +245,7 @@ class InferenceService : Service() {
     override fun onBind(intent: Intent?): IBinder = incoming.binder
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        clearPendingState()
         if (nativeLoaded) {
             runCatching { nativeCancel() }
             runCatching { nativePanicWipe() }
@@ -213,21 +258,117 @@ class InferenceService : Service() {
         when (intent?.action) {
             ACTION_CANCEL -> {
                 cancelRequested = true
+                clearPendingState()
                 if (nativeLoaded) runCatching { nativeCancel() }
-                publishProgress("cancel", "", 0, 0)
+                if (activeJob?.isActive == true) {
+                    publishProgress("cancel", "", 0, 0)
+                } else {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.cancel(NOTIF_ID)
+                    stopSelf()
+                }
             }
             ACTION_PANIC_WIPE -> {
                 cancelRequested = true
+                clearPendingState()
                 if (nativeLoaded) {
                     runCatching { nativeCancel() }
                     runCatching { nativePanicWipe() }
                 }
                 activeJob?.cancel()
-                reply = null
+                synchronized(stateLock) { reply = null }
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                nm.cancel(NOTIF_ID)
                 stopSelf()
+            }
+            else -> {
+                runCatching { startFg(notification(getString(R.string.notif_generating), 0, 0)) }
             }
         }
         return START_NOT_STICKY
+    }
+
+    /** Riaggancia una UI ricreata (dopo blocco schermo o kill del processo UI) al job o al risultato pronto. */
+    private fun handleAttach(payload: Bundle) {
+        val newReply: Messenger? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            payload.getParcelable(EXTRA_REPLY, Messenger::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            payload.getParcelable(EXTRA_REPLY)
+        }
+        if (newReply == null) return
+
+        var stopNow = false
+        synchronized(stateLock) {
+            val readyShm = pendingResultShm
+            val readyMeta = pendingResultMeta
+            val readyErr = pendingError
+            when {
+                readyShm != null -> {
+                    val b = Bundle().apply {
+                        putParcelable(EXTRA_SHM, readyShm)
+                        if (readyMeta != null) {
+                            putInt(EXTRA_WIDTH, readyMeta.width)
+                            putInt(EXTRA_HEIGHT, readyMeta.height)
+                            putLong(EXTRA_SEED, readyMeta.seed)
+                            putString(EXTRA_VARIANT, readyMeta.variant)
+                            putString(EXTRA_BACKEND, readyMeta.backend)
+                        }
+                    }
+                    val delivered = runCatching { newReply.send(Message.obtain(null, MSG_DONE).apply { data = b }) }.isSuccess
+                    if (delivered) {
+                        mainHandler.removeCallbacks(pendingExpiryRunnable)
+                        runCatching { readyShm.close() }
+                        pendingResultShm = null
+                        pendingResultMeta = null
+                        stopNow = activeJob?.isActive != true
+                    }
+                }
+                readyErr != null -> {
+                    val delivered = runCatching { newReply.send(Message.obtain(null, MSG_ERROR, readyErr)) }.isSuccess
+                    if (delivered) {
+                        mainHandler.removeCallbacks(pendingExpiryRunnable)
+                        pendingError = null
+                        stopNow = activeJob?.isActive != true
+                    }
+                }
+                activeJob?.isActive == true -> {
+                    reply = newReply
+                    val attachBundle = Bundle().apply {
+                        putInt(EXTRA_WIDTH, jobWidth)
+                        putInt(EXTRA_HEIGHT, jobHeight)
+                        putLong(EXTRA_SEED, jobSeed)
+                        putString(EXTRA_VARIANT, jobVariant)
+                        putLong(EXTRA_START_MS, jobStartMs)
+                    }
+                    runCatching { newReply.send(Message.obtain(null, MSG_ATTACHED).apply { data = attachBundle }) }
+                    if (lastBackendPayload.isNotBlank()) {
+                        val bb = Bundle().apply {
+                            putString(PROGRESS_STAGE, STAGE_BACKEND)
+                            putString(PROGRESS_DETAIL, lastBackendPayload)
+                            putLong(PROGRESS_COMPLETED, 0L)
+                            putLong(PROGRESS_TOTAL, 0L)
+                        }
+                        runCatching { newReply.send(Message.obtain(null, MSG_PROGRESS).apply { data = bb }) }
+                    }
+                    val pb = Bundle().apply {
+                        putString(PROGRESS_STAGE, lastStage)
+                        putString(PROGRESS_DETAIL, lastDetail)
+                        putLong(PROGRESS_COMPLETED, lastCompleted)
+                        putLong(PROGRESS_TOTAL, lastTotal)
+                    }
+                    runCatching { newReply.send(Message.obtain(null, MSG_PROGRESS).apply { data = pb }) }
+                }
+                else -> {
+                    runCatching { newReply.send(Message.obtain(null, MSG_IDLE)) }
+                }
+            }
+        }
+        if (stopNow) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
+            stopSelf()
+        }
     }
 
     /** Riceve il payload via Messenger: gli SharedMemory (fd) non possono viaggiare negli Intent. */
@@ -269,8 +410,22 @@ class InferenceService : Service() {
             payload.getParcelable(EXTRA_MASK_SHM)
         }
         val inpaintStrength = payload.getFloat(EXTRA_INPAINT_STRENGTH, 0.9f)
-        reply = messenger
+        clearPendingState()
+        synchronized(stateLock) {
+            reply = messenger
+            jobWidth = width
+            jobHeight = height
+            jobSeed = seed
+            jobVariant = variant
+            jobStartMs = System.currentTimeMillis()
+            lastStage = "probe"
+            lastDetail = ""
+            lastCompleted = 0L
+            lastTotal = 0L
+            lastBackendPayload = ""
+        }
         cancelRequested = false
+        runCatching { startFg(notification(getString(R.string.notif_generating), 0, 0)) }
 
         if (!nativeLoaded) {
             sendError(getString(R.string.error_engine_native_load, nativeLoadError ?: "unknown"))
@@ -415,19 +570,47 @@ class InferenceService : Service() {
                     }
                 } else {
                     val shm = SharedMemory.create("qwen21_out", rgba.size)
+                    val buf = shm.mapReadWrite()
                     try {
-                        val buf = shm.mapReadWrite()
-                        try {
-                            buf.put(rgba)
-                        } finally {
-                            SharedMemory.unmap(buf)
-                        }
-                        shm.setProtect(OsConstants.PROT_READ)
-                        rgba.fill(0)
-                        val b = Bundle().apply { putParcelable(EXTRA_SHM, shm) }
-                        reply?.send(Message.obtain(null, MSG_DONE).apply { data = b })
+                        buf.put(rgba)
                     } finally {
-                        shm.close()
+                        SharedMemory.unmap(buf)
+                    }
+                    shm.setProtect(OsConstants.PROT_READ)
+                    rgba.fill(0)
+                    val meta = InferenceResultMeta(
+                        width = width,
+                        height = height,
+                        seed = seed,
+                        variant = variant,
+                        backend = currentBackendBadge,
+                        prompt = "",
+                    )
+                    val b = Bundle().apply {
+                        putParcelable(EXTRA_SHM, shm)
+                        putInt(EXTRA_WIDTH, meta.width)
+                        putInt(EXTRA_HEIGHT, meta.height)
+                        putLong(EXTRA_SEED, meta.seed)
+                        putString(EXTRA_VARIANT, meta.variant)
+                        putString(EXTRA_BACKEND, meta.backend)
+                    }
+                    val delivered = synchronized(stateLock) {
+                        val ok = reply != null && runCatching {
+                            reply?.send(Message.obtain(null, MSG_DONE).apply { data = b })
+                        }.isSuccess
+                        if (!ok) {
+                            // UI assente/terminata durante il blocco schermo: conserva in RAM fino al ritorno.
+                            pendingResultShm = shm
+                            pendingResultMeta = meta
+                        }
+                        ok
+                    }
+                    if (delivered) {
+                        runCatching { shm.close() }
+                    } else {
+                        notif.notify(NOTIF_ID, notification(getString(R.string.notif_result_ready), 0, 0, ready = true))
+                        mainHandler.removeCallbacks(pendingExpiryRunnable)
+                        mainHandler.postDelayed(pendingExpiryRunnable, PENDING_RESULT_TIMEOUT_MS)
                     }
                 }
             } catch (t: Throwable) {
@@ -442,9 +625,14 @@ class InferenceService : Service() {
                 maskShm?.let { runCatching { it.close() } }
                 if (wakeLock.isHeld) wakeLock.release()
                 if (nativeLoaded) runCatching { nativePanicWipe() }
-                reply = null
-                notif.cancel(NOTIF_ID)
-                stopSelf()
+                val keepAliveForPending = synchronized(stateLock) {
+                    reply = null
+                    pendingResultShm != null || pendingError != null
+                }
+                if (!keepAliveForPending) {
+                    notif.cancel(NOTIF_ID)
+                    stopSelf()
+                }
             }
         }
     }
@@ -521,6 +709,16 @@ class InferenceService : Service() {
     }
 
     private fun publishProgress(stage: String, detail: String, completed: Long, total: Long) {
+        synchronized(stateLock) {
+            if (stage == STAGE_BACKEND) {
+                lastBackendPayload = detail
+            } else {
+                lastStage = stage
+                lastDetail = detail
+                lastCompleted = completed
+                lastTotal = total
+            }
+        }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val prefix = if (currentBackendBadge.isNotEmpty()) "[$currentBackendBadge] " else ""
         val text = when (stage) {
@@ -539,31 +737,50 @@ class InferenceService : Service() {
             putLong(PROGRESS_COMPLETED, completed)
             putLong(PROGRESS_TOTAL, total)
         }
-        runCatching { reply?.send(Message.obtain(null, MSG_PROGRESS).apply { data = b }) }
+        val target = synchronized(stateLock) { reply }
+        runCatching { target?.send(Message.obtain(null, MSG_PROGRESS).apply { data = b }) }
     }
 
     private fun sendError(message: String) {
-        runCatching { reply?.send(Message.obtain(null, MSG_ERROR, message)) }
+        val delivered = synchronized(stateLock) {
+            val ok = reply != null && runCatching { reply?.send(Message.obtain(null, MSG_ERROR, message)) }.isSuccess
+            if (!ok && !cancelRequested) {
+                pendingError = message
+            }
+            ok
+        }
+        if (!delivered && !cancelRequested) {
+            mainHandler.removeCallbacks(pendingExpiryRunnable)
+            mainHandler.postDelayed(pendingExpiryRunnable, PENDING_ERROR_TIMEOUT_MS)
+        }
     }
 
-    private fun notification(text: String, completed: Int, total: Int): Notification {
-        val cancelIntent = PendingIntent.getService(
-            this, 0,
-            Intent(this, InferenceService::class.java).setAction(ACTION_CANCEL),
+    private fun notification(text: String, completed: Int, total: Int, ready: Boolean = false): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this, 1,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val cancelAction = Notification.Action.Builder(
+        val actionIntent = PendingIntent.getService(
+            this, 0,
+            Intent(this, InferenceService::class.java).setAction(if (ready) ACTION_PANIC_WIPE else ACTION_CANCEL),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val actionBtn = Notification.Action.Builder(
             android.R.drawable.ic_menu_close_clear_cancel,
-            getString(R.string.action_cancel),
-            cancelIntent,
+            getString(if (ready) R.string.clear_ram_button else R.string.action_cancel),
+            actionIntent,
         ).build()
         val builder = Notification.Builder(this, CHANNEL)
             .setContentTitle(getString(R.string.notif_title))
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_menu_gallery)
-            .setOngoing(true)
-            .addAction(cancelAction)
-        if (total > 0) {
+            .setContentIntent(openIntent)
+            .setOngoing(!ready)
+            .addAction(actionBtn)
+        if (!ready && total > 0) {
             builder.setProgress(total, completed.coerceIn(0, total), false)
             builder.setSubText(getString(R.string.notif_progress, completed, total))
         }
@@ -571,6 +788,7 @@ class InferenceService : Service() {
     }
 
     override fun onDestroy() {
+        clearPendingState()
         progressSink = null
         scope.cancel()
         super.onDestroy()

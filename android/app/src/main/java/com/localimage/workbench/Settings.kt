@@ -84,6 +84,11 @@ class Settings(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_WIPE_BG, false)
         set(v) = prefs.edit().putBoolean(KEY_AUTO_WIPE_BG, v).apply()
 
+    /** Mantiene lo schermo acceso solo mentre una generazione e' in corso (evita freeze OEM). */
+    var keepScreenOn: Boolean
+        get() = prefs.getBoolean(KEY_KEEP_SCREEN_ON, false)
+        set(v) = prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, v).apply()
+
     /** Onboarding iniziale completato dall'utente. */
     var onboardingDone: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDING_DONE, false)
@@ -105,6 +110,7 @@ class Settings(context: Context) {
         const val CURRENT_PROFILE_SCHEMA = 3
         const val KEY_PRIVACY_KEYBOARD = "privacy_keyboard"
         const val KEY_AUTO_WIPE_BG = "auto_wipe_bg"
+        const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         const val KEY_ONBOARDING_DONE = "onboarding_done"
     }
 }

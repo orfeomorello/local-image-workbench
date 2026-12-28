@@ -37,11 +37,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,16 +89,12 @@ fun EditorTab(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val refs = remember { mutableStateListOf<RefImage>() }
-    DisposableEffect(Unit) {
-        onDispose {
-            refs.forEach { it.wipe() }
-            refs.clear()
-        }
-    }
-
-    var instruction by remember { mutableStateOf("") }
-    var negative by remember { mutableStateOf("") }
+    // Riferimenti, maschera e prompt vivono in SessionStore (solo RAM): sopravvivono a blocco schermo e cambio scheda.
+    val refs = SessionStore.editorRefs
+    val instruction = SessionStore.editorInstruction
+    val negative = SessionStore.editorNegative
+    val maskStrokes = SessionStore.editorMaskStrokes
+    val inpaintStrength = SessionStore.editorInpaintStrength
     var rgba by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
     var variant by remember { mutableStateOf(InferenceService.VARIANT_TURBO) }
@@ -115,8 +109,6 @@ fun EditorTab(
     var cfgText by remember { mutableStateOf("1.0") }
     var resMenu by remember { mutableStateOf(false) }
     var inspectingRef by remember { mutableStateOf<RefImage?>(null) }
-    var maskStrokes by remember { mutableStateOf<List<MaskStroke>>(emptyList()) }
-    var inpaintStrength by remember { mutableStateOf(0.9f) }
     var showMaskDialog by remember { mutableStateOf(false) }
     val supported = profile.tier != Tier.UNSUPPORTED
 
@@ -132,11 +124,9 @@ fun EditorTab(
         val event = pendingEditBitmapEvent ?: return@LaunchedEffect
         val bmp = event.first
         if (!bmp.isRecycled) {
-            refs.forEach { it.wipe() }
-            refs.clear()
+            SessionStore.clearEditorRefs()
             refs.add(RefImage(bmp))
-            maskStrokes = emptyList()
-            instruction = ""
+            SessionStore.editorInstruction = ""
             val (mw, mh) = matchAspectRatio(bmp.width, bmp.height, maxOf(profile.resolution, minOf(bmp.width, bmp.height)))
             preset = RESOLUTION_PRESETS.firstOrNull { it.width == bmp.width && it.height == bmp.height }
                 ?: ResolutionPreset("$mw × $mh", mw, mh)
@@ -189,11 +179,7 @@ fun EditorTab(
                     )
                     if (refs.isNotEmpty()) {
                         TextButton(
-                            onClick = {
-                                refs.forEach { it.wipe() }
-                                refs.clear()
-                                maskStrokes = emptyList()
-                            },
+                            onClick = { SessionStore.clearEditorRefs() },
                             enabled = !busy,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         ) { Text(stringResource(R.string.edit_clear_all_refs)) }
@@ -282,7 +268,7 @@ fun EditorTab(
                                         }
                                         TextButton(
                                             onClick = {
-                                                if (idx == 0) maskStrokes = emptyList()
+                                                if (idx == 0) SessionStore.editorMaskStrokes = emptyList()
                                                 refs.remove(ref); ref.wipe()
                                             },
                                             enabled = !busy,
@@ -309,7 +295,7 @@ fun EditorTab(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                             TextButton(
-                                onClick = { maskStrokes = emptyList() },
+                                onClick = { SessionStore.editorMaskStrokes = emptyList() },
                                 enabled = !busy,
                             ) { Text(stringResource(R.string.edit_clear_mask)) }
                         }
@@ -330,21 +316,21 @@ fun EditorTab(
         ) {
             AssistChip(
                 onClick = {
-                    instruction = bgPrompt
+                    SessionStore.editorInstruction = bgPrompt
                     rgba = true
                     decoder = InferenceService.DECODER_VAE
                 },
                 label = { Text(stringResource(R.string.edit_preset_bg_label)) },
             )
-            AssistChip(onClick = { instruction = textPrompt }, label = { Text(stringResource(R.string.edit_preset_text_label)) })
-            AssistChip(onClick = { instruction = stylePrompt }, label = { Text(stringResource(R.string.edit_preset_style_label)) })
-            AssistChip(onClick = { instruction = lightPrompt }, label = { Text(stringResource(R.string.edit_preset_light_label)) })
-            AssistChip(onClick = { instruction = mergePrompt }, label = { Text(stringResource(R.string.edit_preset_merge_label)) })
+            AssistChip(onClick = { SessionStore.editorInstruction = textPrompt }, label = { Text(stringResource(R.string.edit_preset_text_label)) })
+            AssistChip(onClick = { SessionStore.editorInstruction = stylePrompt }, label = { Text(stringResource(R.string.edit_preset_style_label)) })
+            AssistChip(onClick = { SessionStore.editorInstruction = lightPrompt }, label = { Text(stringResource(R.string.edit_preset_light_label)) })
+            AssistChip(onClick = { SessionStore.editorInstruction = mergePrompt }, label = { Text(stringResource(R.string.edit_preset_merge_label)) })
         }
 
         SecurePromptField(
             value = instruction,
-            onValueChange = { instruction = it },
+            onValueChange = { SessionStore.editorInstruction = it },
             label = stringResource(R.string.edit_instruction_label),
             placeholder = stringResource(R.string.edit_instruction_placeholder),
             usePrivacyKeyboard = usePrivacyKeyboard,
@@ -502,7 +488,7 @@ fun EditorTab(
 
                     SecurePromptField(
                         value = negative,
-                        onValueChange = { negative = it },
+                        onValueChange = { SessionStore.editorNegative = it },
                         label = stringResource(R.string.negative_prompt_label) + " · " + stringResource(R.string.optional),
                         placeholder = stringResource(R.string.negative_prompt_placeholder),
                         usePrivacyKeyboard = usePrivacyKeyboard,
@@ -547,8 +533,8 @@ fun EditorTab(
             initialStrokes = maskStrokes,
             initialStrength = inpaintStrength,
             onApply = { newStrokes, newStrength ->
-                maskStrokes = newStrokes
-                inpaintStrength = newStrength
+                SessionStore.editorMaskStrokes = newStrokes
+                SessionStore.editorInpaintStrength = newStrength
                 showMaskDialog = false
             },
             onDismiss = { showMaskDialog = false },

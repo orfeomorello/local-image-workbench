@@ -121,8 +121,8 @@ android {
         applicationId = "com.localimage.workbench"
         minSdk = 30
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.3.6"
+        versionCode = 10
+        versionName = "0.3.7"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {

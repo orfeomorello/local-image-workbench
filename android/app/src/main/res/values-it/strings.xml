@@ -318,4 +318,11 @@
     <string name="continue_editing_button">Continua modifica</string>
     <string name="sent_to_editor_status">Immagine caricata nell\'Editor (solo RAM) — pronta per la modifica.</string>
     <string name="continue_editing_status">Immagine modificata impostata come nuova base (solo RAM) — pronta per la prossima modifica.</string>
+
+    <!-- v0.3.7 Persistenza generazione durante blocco schermo -->
+    <string name="notif_result_ready">Immagine pronta — tocca per vederla (solo RAM)</string>
+    <string name="status_reattached">Ricollegato alla generazione in corso in background.</string>
+    <string name="status_result_recovered">Immagine completata durante il blocco schermo (solo RAM).</string>
+    <string name="settings_keep_screen_on">Mantieni lo schermo acceso durante la generazione</string>
+    <string name="settings_keep_screen_on_desc">Evita che risparmi energetici aggressivi mettano in pausa la generazione in background.</string>
 </resources>

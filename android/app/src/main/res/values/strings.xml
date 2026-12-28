@@ -322,4 +322,11 @@
     <string name="continue_editing_button">Continue editing</string>
     <string name="sent_to_editor_status">Image loaded into Editor (RAM only) — ready to edit.</string>
     <string name="continue_editing_status">Edited image set as new base (RAM only) — ready for next edit.</string>
+
+    <!-- v0.3.7 Screen-lock & background generation persistence -->
+    <string name="notif_result_ready">Image ready — tap to view (RAM only)</string>
+    <string name="status_reattached">Reconnected to active generation in background.</string>
+    <string name="status_result_recovered">Image completed while screen was locked (RAM only).</string>
+    <string name="settings_keep_screen_on">Keep screen awake while generating</string>
+    <string name="settings_keep_screen_on_desc">Prevents aggressive battery savers from pausing background generation.</string>
 </resources>

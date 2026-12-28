@@ -67,8 +67,8 @@ fun TextToImageTab(
     onExportResult: (Boolean) -> Unit,
 ) {
     val ctx = LocalContext.current
-    var prompt by remember { mutableStateOf("") }
-    var negative by remember { mutableStateOf("") }
+    val prompt = SessionStore.t2iPrompt
+    val negative = SessionStore.t2iNegative
     var variant by remember { mutableStateOf(InferenceService.VARIANT_TURBO) }
     var aspect by remember { mutableStateOf("square") }
     var preset by remember(profile.resolution) {
@@ -114,7 +114,7 @@ fun TextToImageTab(
 
         SecurePromptField(
             value = prompt,
-            onValueChange = { prompt = it },
+            onValueChange = { SessionStore.t2iPrompt = it },
             label = stringResource(R.string.prompt_label),
             placeholder = stringResource(R.string.prompt_placeholder),
             usePrivacyKeyboard = usePrivacyKeyboard,
@@ -228,7 +228,7 @@ fun TextToImageTab(
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SecurePromptField(
                         value = negative,
-                        onValueChange = { negative = it },
+                        onValueChange = { SessionStore.t2iNegative = it },
                         label = stringResource(R.string.negative_prompt_label) + " · " + stringResource(R.string.optional),
                         placeholder = stringResource(R.string.negative_prompt_placeholder),
                         usePrivacyKeyboard = usePrivacyKeyboard,
