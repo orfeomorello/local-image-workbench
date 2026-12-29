@@ -2,7 +2,7 @@
 
 [Italiano](README.it.md) · [Android APK Releases](https://github.com/orfeomorello/local-image-workbench/releases)
 
-A **100% local, offline, Zero-Trace** application for AI text-to-image generation, multi-reference image editing, and inpainting with **Qwen-Image-2.1** — built for **PC (Vulkan GPU)** and **Android (`arm64-v8a`)** on top of `stable-diffusion.cpp`.
+A **100% local, offline** application for AI text-to-image generation, multi-reference image editing, and inpainting with **Qwen-Image-2.1** — built for **PC (Vulkan GPU)** and **Android (`arm64-v8a`)** on top of `stable-diffusion.cpp`.
 
 > **No model weights are bundled** in this repository or in the Android APK. Weights are imported locally or downloaded on demand inside the app (resumable HTTP Range + SHA-256 verification) after accepting the model license.
 
