@@ -261,6 +261,12 @@ class Vault(
     }
 
     @Synchronized
+    fun hasExpiringEntries(): Boolean {
+        sweepExpired()
+        return entries.values.any { it.expiresAt > 0L }
+    }
+
+    @Synchronized
     fun list(): List<String> = listEntries().map { it.id }
 
     @Synchronized

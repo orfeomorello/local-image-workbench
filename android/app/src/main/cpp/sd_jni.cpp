@@ -288,6 +288,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     setenv("GGML_VK_DISABLE_COOPMAT", "1", 1);
     setenv("GGML_VK_DISABLE_BFLOAT16", "1", 1);
     setenv("OMP_WAIT_POLICY", "PASSIVE", 1);
+    setenv("KMP_BLOCKTIME", "0", 1);
     return JNI_VERSION_1_6;
 }
 

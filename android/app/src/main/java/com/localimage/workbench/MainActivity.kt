@@ -101,8 +101,6 @@ class MainActivity : FragmentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             window.decorView.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
         }
-        // Sweep TTL del Vault anche ad app chiusa (job WorkManager persistito).
-        VaultSweeper.schedulePeriodic(this)
 
         // Permesso runtime notifiche (Android 13+): serve per la barra di avanzamento del FGS.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -185,7 +183,12 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
     var wifiOnly by remember { mutableStateOf(settings.wifiOnly) }
     var airgap by remember { mutableStateOf(settings.airgap) }
     var vaultUnlocked by remember { mutableStateOf(!settings.vaultBiometric) }
+    var isForeground by remember { mutableStateOf(true) }
     var ram by remember { mutableStateOf(HardwareProfiler.currentRam(appCtx)) }
+
+    LaunchedEffect(vaultEntries) {
+        VaultSweeper.syncPeriodic(appCtx, vaultEntries.any { it.expiresAt > 0L })
+    }
 
     fun showMessage(msg: String, isError: Boolean = false) {
         SessionStore.showMessage(msg, isError)
@@ -304,10 +307,11 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
         }
     }
 
-    LaunchedEffect(busy, tab, showSettings) {
+    LaunchedEffect(showSettings, isForeground) {
+        if (!showSettings || !isForeground) return@LaunchedEffect
         while (true) {
             ram = HardwareProfiler.currentRam(appCtx)
-            delay(if (busy) 2000L else 5000L)
+            delay(5000L)
         }
     }
 
@@ -333,7 +337,11 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
     DisposableEffect(lifecycleOwner, autoWipeBg) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_START -> {
+                    isForeground = true
+                }
                 Lifecycle.Event.ON_STOP -> {
+                    isForeground = false
                     keyboardController.dismiss()
                     if (settings.vaultBiometric) vaultUnlocked = false
                     if (autoWipeBg && !SessionStore.busy) {

@@ -1,5 +1,6 @@
 package com.localimage.workbench
 
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -437,17 +438,26 @@ object InferenceClient {
         return bmp to meta
     }
 
+    private fun isInferenceProcessRunning(context: Context): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
+        val target = "${context.packageName}:inference"
+        return runCatching { am.runningAppProcesses?.any { it.processName == target } == true }.getOrDefault(false)
+    }
+
     /** Invia Panic Wipe al processo :inference (annulla e libera il contesto nativo). */
     fun panicWipe(context: Context) {
         val appCtx = context.applicationContext
+        val hadSession = activeSession != null
         activeSession?.let { active ->
             activeSession = null
             runCatching { appCtx.unbindService(active.conn) }
         }
-        runCatching {
-            appCtx.startService(
-                Intent(appCtx, InferenceService::class.java).setAction(InferenceService.ACTION_PANIC_WIPE)
-            )
+        if (hadSession || isInferenceProcessRunning(appCtx)) {
+            runCatching {
+                appCtx.startService(
+                    Intent(appCtx, InferenceService::class.java).setAction(InferenceService.ACTION_PANIC_WIPE)
+                )
+            }
         }
     }
 

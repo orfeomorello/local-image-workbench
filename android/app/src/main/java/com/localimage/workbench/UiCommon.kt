@@ -60,8 +60,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -72,10 +75,40 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** Icona vettoriale simmetrica del simbolo di riciclo (3 frecce) per riusare immagini o seed. */
+val RecycleIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Recycle",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(7.3f, 8.8f); lineTo(9.4f, 10.0f); lineTo(12.0f, 5.5f); lineTo(13.6f, 8.3f)
+            lineTo(11.9f, 9.3f); lineTo(16.6f, 9.7f); lineTo(16.0f, 5.1f); lineTo(14.6f, 5.9f)
+            lineTo(13.1f, 3.3f); lineTo(10.9f, 3.3f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(17.9f, 10.88f); lineTo(15.81f, 12.1f); lineTo(18.41f, 16.6f); lineTo(15.18f, 16.59f)
+            lineTo(15.17f, 14.61f); lineTo(12.47f, 18.48f); lineTo(16.75f, 20.26f); lineTo(16.76f, 18.65f)
+            lineTo(19.76f, 18.65f); lineTo(20.86f, 16.75f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(10.8f, 19.02f); lineTo(10.79f, 16.6f); lineTo(5.59f, 16.6f); lineTo(7.22f, 13.81f)
+            lineTo(8.93f, 14.79f); lineTo(6.93f, 10.52f); lineTo(3.25f, 13.34f); lineTo(4.64f, 14.15f)
+            lineTo(3.14f, 16.75f); lineTo(4.24f, 18.65f); close()
+        }
+    }.build()
+}
 
 /** Elemento della cronologia effimera di sessione (solo RAM). */
 data class SessionItem(
@@ -223,6 +256,7 @@ fun ResultSection(
     onSelectHistory: (SessionItem) -> Unit = {},
     onReuseSeed: (Long) -> Unit = {},
     continueEditLabel: String? = null,
+    continueEditIcon: ImageVector = Icons.Filled.Edit,
     onContinueEdit: (() -> Unit)? = null,
     onCancel: () -> Unit,
     onClearRam: () -> Unit,
@@ -260,11 +294,14 @@ fun ResultSection(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val lifecycleOwner = LocalLifecycleOwner.current
                     var nowMs by remember(busy, stageStartMs) { mutableLongStateOf(System.currentTimeMillis()) }
-                    LaunchedEffect(busy, stageStartMs) {
-                        while (busy) {
-                            nowMs = System.currentTimeMillis()
-                            delay(1000L)
+                    LaunchedEffect(busy, stageStartMs, lifecycleOwner) {
+                        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            while (busy) {
+                                nowMs = System.currentTimeMillis()
+                                delay(1000L)
+                            }
                         }
                     }
                     Row(
@@ -367,7 +404,8 @@ fun ResultSection(
                                 onClick = { onReuseSeed(item.seed) },
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                             ) {
-                                Text(stringResource(R.string.reuse_seed_button))
+                                Icon(RecycleIcon, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Text(" " + stringResource(R.string.reuse_seed_button))
                             }
                         }
                     }
@@ -377,7 +415,7 @@ fun ResultSection(
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(continueEditIcon, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text("  $continueEditLabel")
                         }
                     }

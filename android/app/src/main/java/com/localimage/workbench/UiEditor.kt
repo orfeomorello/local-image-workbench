@@ -33,6 +33,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -207,7 +208,7 @@ fun EditorTab(
 
                     val currentBmp = activeItem?.bitmap
                     if (currentBmp != null && !currentBmp.isRecycled) {
-                        OutlinedButton(
+                        OutlinedIconButton(
                             onClick = {
                                 if (refs.size >= RefImageLoader.MAX_REFS) {
                                     onStatus(ctx.getString(R.string.edit_max_refs))
@@ -217,7 +218,12 @@ fun EditorTab(
                                 }
                             },
                             enabled = !busy && refs.size < RefImageLoader.MAX_REFS,
-                        ) { Text(stringResource(R.string.edit_use_result_ref)) }
+                        ) {
+                            Icon(
+                                RecycleIcon,
+                                contentDescription = stringResource(R.string.edit_use_result_ref),
+                            )
+                        }
                     }
                 }
 
@@ -501,6 +507,7 @@ fun EditorTab(
             onSelectHistory = onSelectHistory,
             onReuseSeed = onReuseSeed,
             continueEditLabel = stringResource(R.string.continue_editing_button),
+            continueEditIcon = RecycleIcon,
             onContinueEdit = onContinueEdit,
             onCancel = onCancel,
             onClearRam = onClearRam,

@@ -359,4 +359,27 @@ class VaultTest {
         assertFalse(thumbFile.exists())
         assertNull(vault.readThumbnail(id))
     }
+
+    @Test
+    fun hasExpiringEntries_tracksTimedEntriesOnly() {
+        var now = 1_000_000L
+        val crypto = InMemoryVaultCrypto()
+        val vault = newVault(crypto) { now }
+        assertFalse(vault.hasExpiringEntries())
+
+        val permanentId = vault.save(pngWithMetadata(), ttlSeconds = 0L)
+        assertFalse(vault.hasExpiringEntries())
+
+        val timedId = vault.save(pngWithMetadata(), ttlSeconds = 30L)
+        assertTrue(vault.hasExpiringEntries())
+
+        now += 31_000L
+        assertFalse(vault.hasExpiringEntries())
+        assertEquals(listOf(permanentId), vault.list())
+
+        val timedId2 = vault.save(pngWithMetadata(), ttlSeconds = 60L)
+        assertTrue(vault.hasExpiringEntries())
+        vault.shred(timedId2)
+        assertFalse(vault.hasExpiringEntries())
+    }
 }

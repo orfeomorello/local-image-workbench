@@ -27,6 +27,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.File
 import java.nio.ByteBuffer
+import kotlin.system.exitProcess
 
 /**
  * Esecuzione isolata nel processo :inference.
@@ -148,6 +149,9 @@ class InferenceService : Service() {
         @Volatile
         private var currentBackendBadge: String = ""
 
+        @Volatile
+        private var isServiceAlive: Boolean = false
+
         /** Callback dal thread nativo (progressi di caricamento e campionamento). */
         @JvmStatic
         fun onNativeProgress(stage: String, detail: String, completed: Long, total: Long) {
@@ -197,9 +201,15 @@ class InferenceService : Service() {
 
     private val pendingExpiryRunnable = Runnable {
         clearPendingState()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.cancel(NOTIF_ID)
-        if (activeJob?.isActive != true) stopSelf()
+        if (activeJob?.isActive != true) stopServiceCleanly()
+    }
+
+    private fun stopServiceCleanly() {
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        runCatching {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(NOTIF_ID)
+        }
+        stopSelf()
     }
 
     private fun clearPendingState() {
@@ -222,6 +232,7 @@ class InferenceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceAlive = true
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.notif_channel_name), NotificationManager.IMPORTANCE_LOW)
@@ -250,7 +261,7 @@ class InferenceService : Service() {
             runCatching { nativePanicWipe() }
         }
         activeJob?.cancel()
-        stopSelf()
+        stopServiceCleanly()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -262,9 +273,7 @@ class InferenceService : Service() {
                 if (activeJob?.isActive == true) {
                     publishProgress("cancel", "", 0, 0)
                 } else {
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    nm.cancel(NOTIF_ID)
-                    stopSelf()
+                    stopServiceCleanly()
                 }
             }
             ACTION_PANIC_WIPE -> {
@@ -276,9 +285,7 @@ class InferenceService : Service() {
                 }
                 activeJob?.cancel()
                 synchronized(stateLock) { reply = null }
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                nm.cancel(NOTIF_ID)
-                stopSelf()
+                stopServiceCleanly()
             }
             else -> {
                 runCatching { startFg(notification(getString(R.string.notif_generating), 0, 0)) }
@@ -364,9 +371,7 @@ class InferenceService : Service() {
             }
         }
         if (stopNow) {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(NOTIF_ID)
-            stopSelf()
+            stopServiceCleanly()
         }
     }
 
@@ -430,7 +435,7 @@ class InferenceService : Service() {
             sendError(getString(R.string.error_engine_native_load, nativeLoadError ?: "unknown"))
             refShms?.forEach { runCatching { it.close() } }
             maskShm?.let { runCatching { it.close() } }
-            stopSelf()
+            stopServiceCleanly()
             return
         }
 
@@ -629,8 +634,7 @@ class InferenceService : Service() {
                     pendingResultShm != null || pendingError != null
                 }
                 if (!keepAliveForPending) {
-                    notif.cancel(NOTIF_ID)
-                    stopSelf()
+                    stopServiceCleanly()
                 }
             }
         }
@@ -787,10 +791,12 @@ class InferenceService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceAlive = false
         clearPendingState()
         progressSink = null
         scope.cancel()
         super.onDestroy()
+        mainHandler.postDelayed({ if (!isServiceAlive) exitProcess(0) }, 250L)
     }
 }
 

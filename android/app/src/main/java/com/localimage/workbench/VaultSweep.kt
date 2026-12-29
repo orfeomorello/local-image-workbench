@@ -19,7 +19,11 @@ import java.util.concurrent.TimeUnit
 class VaultTtlWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
-            Vault(applicationContext).sweepExpired()
+            val vault = Vault(applicationContext)
+            vault.sweepExpired()
+            if (!vault.hasExpiringEntries()) {
+                VaultSweeper.cancelPeriodic(applicationContext)
+            }
             Result.success()
         } catch (_: Exception) {
             Result.retry()
@@ -30,13 +34,25 @@ class VaultTtlWorker(appContext: Context, params: WorkerParameters) : CoroutineW
 object VaultSweeper {
     const val PERIODIC_WORK = "vault_ttl_sweep_periodic"
 
-    /** Sweep periodico (minimo WorkManager: 15 minuti) registrato all'avvio dell'app. */
+    /** Sweep periodico (minimo WorkManager: 15 minuti) attivo solo se esistono immagini con TTL. */
     fun schedulePeriodic(context: Context) {
         val req = PeriodicWorkRequestBuilder<VaultTtlWorker>(15, TimeUnit.MINUTES).build()
         runCatching {
             WorkManager.getInstance(context)
                 .enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.KEEP, req)
         }
+    }
+
+    /** Disattiva lo sweep periodico quando non ci sono voci con scadenza (0 wakeup a riposo). */
+    fun cancelPeriodic(context: Context) {
+        runCatching {
+            WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
+        }
+    }
+
+    /** Sincronizza lo sweep periodico con la presenza effettiva di voci con TTL nel Vault. */
+    fun syncPeriodic(context: Context, hasExpiring: Boolean) {
+        if (hasExpiring) schedulePeriodic(context) else cancelPeriodic(context)
     }
 
     /** Sweep puntuale alla scadenza di una singola immagine salvata con TTL. */
