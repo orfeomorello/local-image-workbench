@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -126,7 +127,7 @@ fun TextToImageTab(
             minLines = 3,
         )
 
-        // Formato semplice: Quadrata / Verticale / Orizzontale
+        // Formato immagine con icone geometriche (Quadrata / Verticale / Orizzontale)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -134,19 +135,43 @@ fun TextToImageTab(
             FilterChip(
                 selected = aspect == "square",
                 onClick = { applyAspect("square") },
-                label = { Text(stringResource(R.string.aspect_square)) },
+                label = {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            AspectSquareIcon,
+                            contentDescription = stringResource(R.string.aspect_square),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                },
                 modifier = Modifier.weight(1f),
             )
             FilterChip(
                 selected = aspect == "portrait",
                 onClick = { applyAspect("portrait") },
-                label = { Text(stringResource(R.string.aspect_portrait)) },
+                label = {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            AspectPortraitIcon,
+                            contentDescription = stringResource(R.string.aspect_portrait),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                },
                 modifier = Modifier.weight(1f),
             )
             FilterChip(
                 selected = aspect == "landscape",
                 onClick = { applyAspect("landscape") },
-                label = { Text(stringResource(R.string.aspect_landscape)) },
+                label = {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            AspectLandscapeIcon,
+                            contentDescription = stringResource(R.string.aspect_landscape),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                },
                 modifier = Modifier.weight(1f),
             )
         }

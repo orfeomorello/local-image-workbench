@@ -60,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -106,6 +107,78 @@ val RecycleIcon: ImageVector by lazy {
             moveTo(10.8f, 19.02f); lineTo(10.79f, 16.6f); lineTo(5.59f, 16.6f); lineTo(7.22f, 13.81f)
             lineTo(8.93f, 14.79f); lineTo(6.93f, 10.52f); lineTo(3.25f, 13.34f); lineTo(4.64f, 14.15f)
             lineTo(3.14f, 16.75f); lineTo(4.24f, 18.65f); close()
+        }
+    }.build()
+}
+
+/** Icona stelle AI (✨) per la scheda Genera, ben distinta dalla matita dell'Editor. */
+val SparklesIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Sparkles",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(10f, 3f); lineTo(11.8f, 10.2f); lineTo(19f, 12f); lineTo(11.8f, 13.8f)
+            lineTo(10f, 21f); lineTo(8.2f, 13.8f); lineTo(1f, 12f); lineTo(8.2f, 10.2f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(18.5f, 2f); lineTo(19.3f, 4.7f); lineTo(22f, 5.5f); lineTo(19.3f, 6.3f)
+            lineTo(18.5f, 9f); lineTo(17.7f, 6.3f); lineTo(15f, 5.5f); lineTo(17.7f, 4.7f); close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(19f, 15f); lineTo(19.6f, 16.9f); lineTo(21.5f, 17.5f); lineTo(19.6f, 18.1f)
+            lineTo(19f, 20f); lineTo(18.4f, 18.1f); lineTo(16.5f, 17.5f); lineTo(18.4f, 16.9f); close()
+        }
+    }.build()
+}
+
+/** Icona formato quadrato (1:1). */
+val AspectSquareIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "AspectSquare",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(4f, 4f); lineTo(20f, 4f); lineTo(20f, 20f); lineTo(4f, 20f); close()
+            moveTo(6f, 6f); lineTo(18f, 6f); lineTo(18f, 18f); lineTo(6f, 18f); close()
+        }
+    }.build()
+}
+
+/** Icona formato verticale (3:4). */
+val AspectPortraitIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "AspectPortrait",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(6f, 3f); lineTo(18f, 3f); lineTo(18f, 21f); lineTo(6f, 21f); close()
+            moveTo(8f, 5f); lineTo(16f, 5f); lineTo(16f, 19f); lineTo(8f, 19f); close()
+        }
+    }.build()
+}
+
+/** Icona formato orizzontale (4:3). */
+val AspectLandscapeIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "AspectLandscape",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
+            moveTo(3f, 6f); lineTo(21f, 6f); lineTo(21f, 18f); lineTo(3f, 18f); close()
+            moveTo(5f, 8f); lineTo(19f, 8f); lineTo(19f, 16f); lineTo(5f, 16f); close()
         }
     }.build()
 }

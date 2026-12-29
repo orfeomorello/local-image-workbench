@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
@@ -522,7 +521,7 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                         NavigationBarItem(
                             selected = tab == 0,
                             onClick = { SessionStore.tab = 0 },
-                            icon = { Icon(Icons.Filled.Create, contentDescription = stringResource(R.string.nav_t2i)) },
+                            icon = { Icon(SparklesIcon, contentDescription = stringResource(R.string.nav_t2i)) },
                             label = { Text(stringResource(R.string.nav_t2i)) },
                         )
                         NavigationBarItem(
@@ -576,13 +575,11 @@ fun LocalImageWorkbenchApp(initialProfile: HardwareProfile) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Badge(SessionStore.activeBackendBadge)
-                                Badge(stringResource(R.string.top_zero_trace))
-                            }
-                        }
+                        Text(
+                            stringResource(R.string.app_name),
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.weight(1f),
+                        )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
